@@ -73,7 +73,7 @@ with trace_attributes(user_id=browser_id, session_id=thread_id):   # opaque ids 
 |---|---|---|
 | console (`docker logs`) | plain text with `[trace_id]` | the baseline: `LOG_LEVEL` (default INFO) |
 | `<log_dir>/<service>.log` | JSON lines (traceback included), daily + 50 MB rotation, gzipped, 7 days | everything the loggers produce |
-| OTLP → Collector → Loki | when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | INFO and above |
+| OTLP → Collector → Loki | when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, unless `OTEL_LOGS_EXPORTER=none` | INFO and above |
 
 - **Every handler** redacts (see "Redaction") and stamps the trace id; noisy libraries (`urllib3`, `httpx`,
   `httpx2`, `openai`, `kombu` ...) are held at WARNING; uncaught exceptions in any thread are logged CRITICAL.

@@ -196,3 +196,13 @@ def test_annotate_is_a_quiet_no_op_without_tracing():
         print(json.dumps({"ok": annotate(search_source="model", round=1)}))
     """, {"LANGFUSE_PUBLIC_KEY": ""})
     assert out["ok"] in (True, False)            # never raises; True only when a step is open to annotate
+
+
+def test_otel_logs_exporter_none_keeps_logs_local():
+    out = run(scenario("""
+        from agentic_observability_sdk import setup
+        state = setup("svc-g", log_dir=tmp, level_poll_seconds=3600)
+        logging.getLogger("app").info("local only")
+        done({"shipping": state.shipping, "file": [r["msg"] for r in file_lines("svc-g.log")]})
+    """), {**ENV, "OTEL_LOGS_EXPORTER": "none"})
+    assert out == {"shipping": False, "file": ["local only"]}

@@ -177,6 +177,9 @@ def init_logging(level=None, *, exporter=None) -> bool:
         endpoint = _endpoint()
         if exporter is None and not endpoint:
             return False
+        # OpenTelemetry's standard switch: a service that sends traces but keeps its logs local.
+        if exporter is None and os.environ.get("OTEL_LOGS_EXPORTER", "").strip().lower() == "none":
+            return False
         try:
             from opentelemetry.sdk._logs import LoggerProvider
 
