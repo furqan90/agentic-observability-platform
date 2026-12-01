@@ -123,6 +123,9 @@ processors:
           # secret_field
           - 'replace_pattern(body, "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")[^\"]*\"", "$$1<redacted>\"")'
           - 'replace_all_patterns(attributes, "value", "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")[^\"]*\"", "$$1<redacted>\"")'
+          # jwt
+          - 'replace_pattern(body, "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")'
+          - 'replace_all_patterns(attributes, "value", "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")'
           # email
           - 'replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")'
           - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")'
