@@ -66,7 +66,8 @@ def test_records_carry_trace_resource_extra_and_levels():
         import agentic_observability_sdk.tracer as tracer
         spans = InMemorySpanExporter()
         tracer._make_collector_exporter = lambda: spans
-        from agentic_observability_sdk import get_tracer, trace_agent, init_logging, flush_logging
+        from agentic_observability_sdk import get_tracer, trace_agent
+        from agentic_observability_sdk.logs import init_logging, flush_logging
         client = get_tracer()
         mem = InMemoryLogRecordExporter()
         logging.basicConfig(level=logging.DEBUG)            # the service's own setup, first
@@ -157,7 +158,8 @@ def test_logs_import_without_langfuse():
         sys.meta_path.insert(0, Block())
         from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
         from agentic_observability_sdk.logs import init_logging, flush_logging
-        from agentic_observability_sdk import init_logging as same, get_project
+        from agentic_observability_sdk import setup as same_module_setup, get_project
+        from agentic_observability_sdk.observability import setup
         mem = InMemoryLogRecordExporter()
         logging.getLogger().setLevel(logging.INFO)     # the service's level; init_logging doesn't change it
         init_logging(exporter=mem)
@@ -168,7 +170,7 @@ def test_logs_import_without_langfuse():
             tracer_blocked = False
         except ImportError:
             tracer_blocked = True
-        print(json.dumps({"same": same is init_logging, "bodies": [r["body"] for r in recs(mem)],
+        print(json.dumps({"same": same_module_setup is setup, "bodies": [r["body"] for r in recs(mem)],
                           "tracer_blocked": tracer_blocked, "langfuse_loaded": "langfuse" in sys.modules}))
     """)
     assert out == {"same": True, "bodies": ["retrieve.ranked"], "tracer_blocked": True, "langfuse_loaded": False}

@@ -212,11 +212,30 @@ Only those four become Loki labels. Everything else is structured metadata: quer
   queue.
 - **`shutdown()` flushes the logs too.** `logging.basicConfig(force=True)` after `initLogging()` removes the
   handler; `shutdown()` warns when that happened.
-- **Importable without LangFuse:** `from agentic_observability_sdk.logs import init_logging` needs only the
+- **Importable without LangFuse:** `from agentic_observability_sdk import setup` (Python 0.6.0) needs only the
   `opentelemetry-*` packages.
 - **Write events, not prose:** a short event name as the message, the values as `extra` fields (so LogQL can
   filter `| ms > 20000`). Never log a user's question, an answer, retrieved text, keys or emails: LangFuse
   holds the conversation, and the Collector redacts what slips through.
+
+### 8.2b One set-up call (Python SDK 0.6.0; other SDKs to follow)
+
+`setup(service, app?, celery_app?, trust_incoming_traceparent?, log_dir?)` replaces `initLogging()` as the
+entry point and owns the process's logging:
+- **Handlers:** console (plain text with `[trace_id]`, at the baseline `LOG_LEVEL`), files in `log_dir`
+  (JSON lines, every level, daily + size rotation, 7 days), OTLP (INFO and above, as above).
+- **Redaction on every handler, before formatting,** with the platform's one rule file
+  (`redaction_rules.json`); the Collector's `transform/log_redaction` is generated from the same file.
+- **The trace id on every local line,** so files can be searched by the id Loki and LangFuse show.
+- **A live level switch:** `log_dir/log-level.json` raises named loggers to a level until a time (at most
+  2 hours); DEBUG reaches the files only. Each change is logged as `log.level_changed`.
+- **Requests:** one `http.request` line per request (route template, never the path or query string), in the
+  request's trace; a crash logged with its traceback in the trace. The trace the handler chose is returned as
+  the `traceparent` response header. An incoming `traceparent` is restored only when the service trusts its
+  callers.
+- **Uvicorn:** its server log goes through the handlers; its access log is off (it prints query strings).
+- **Outgoing calls:** `instrument_httpx(client)` adds `traceparent` and an `http.client` line per call.
+- **Never raises;** what can't be set up is skipped.
 
 ### 8.3 Users and sessions
 

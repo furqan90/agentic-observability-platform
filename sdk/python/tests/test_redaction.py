@@ -208,7 +208,7 @@ def test_redact_value_handles_odd_types():
 def test_otlp_records_carry_no_secret_in_body_attributes_or_exception():
     out = run(f"""
         from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
-        from agentic_observability_sdk import init_logging, flush_logging
+        from agentic_observability_sdk.logs import init_logging, flush_logging
         mem = InMemoryLogRecordExporter()
         assert init_logging(exporter=mem) is True
         log = logging.getLogger("agent_app.kb_client")

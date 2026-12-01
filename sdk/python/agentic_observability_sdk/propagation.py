@@ -53,8 +53,14 @@ def restore_propagation_context(headers) -> "object | None":
 @contextmanager
 def trace_context(headers):
     """Within the block, the current context is the one *headers* carry (a no-op without ``traceparent``).
-    Never raises because of the headers; always detaches."""
+    Never raises because of the headers; always detaches. Inside an HTTP request the SDK's middleware
+    serves, the restored trace becomes the request's (its response header and request line), unless the
+    request already chose one."""
     token = restore_propagation_context(headers)
+    if token is not None:
+        from . import request_scope
+
+        request_scope.note({str(k).lower(): v for k, v in dict(headers or {}).items()}.get("traceparent"))
     try:
         yield
     finally:

@@ -5,23 +5,25 @@ Install:
 
 Import:
     from agentic_observability_sdk import get_tracer, trace_agent, trace_tool, record_usage, shutdown
-    from agentic_observability_sdk import init_logging, trace_attributes          # 0.4.0
+    from agentic_observability_sdk import trace_attributes                         # 0.4.0
     from agentic_observability_sdk import score_trace, delete_score, score_id_for  # 0.5.0
+    from agentic_observability_sdk import setup, instrument_httpx, annotate        # 0.6.0
 
 This is the single swap point over LangFuse v4 + OpenTelemetry. The ``langfuse``
 package is imported in exactly one module (``tracer.py``); a direct ``langfuse``
 import anywhere outside that module is a review-blocking violation.
 
-Imports are lazy (CONTRACT.md §8): ``from agentic_observability_sdk.logs import init_logging``
-works with only the ``opentelemetry-*`` packages installed, so services that log but don't trace
-(the retrieval API) need no LangFuse. The tracing names load ``tracer.py`` on first use.
+Imports are lazy (CONTRACT.md §8): ``from agentic_observability_sdk import setup`` works with only the
+``opentelemetry-*`` packages installed, so services that log but don't trace (the retrieval API) need no
+LangFuse. (0.6.0 removed ``init_logging`` / ``flush_logging`` / ``shutdown_logging`` from the public names:
+``setup()`` is the one entry point.) The tracing names load ``tracer.py`` on first use.
 
 See ``AGENT-ONBOARDING.md`` for the full walkthrough.
 """
 
 from importlib import import_module
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 # name -> submodule that defines it
 _EXPORTS = {
@@ -47,10 +49,12 @@ _EXPORTS = {
     "score_trace": "scores",
     "delete_score": "scores",
     "score_id_for": "scores",
-    # Logs (no langfuse)
-    "init_logging": "logs",
-    "flush_logging": "logs",
-    "shutdown_logging": "logs",
+    # Logging for a whole service, SDK 0.6.0 (no langfuse): handlers, files, levels, uvicorn, requests
+    "setup": "observability",
+    "flush": "observability",
+    "annotate": "observability",                 # metadata on the current trace step (imports tracer lazily)
+    # HTTP in and out on the trace (no langfuse; instrument_httpx needs httpx)
+    "instrument_httpx": "http",
     # Log redaction (no langfuse): the platform's one rule set, on every handler (redaction_rules.json)
     "install_redaction": "redaction",
     "redact_text": "redaction",

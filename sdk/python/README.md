@@ -51,14 +51,14 @@ def search(q: str) -> str:
     ...
 ```
 
-### Logs and users (SDK 0.4.0)
+### Logging: one call (SDK 0.6.0)
 
 ```python
-import logging
-from agentic_observability_sdk import init_logging, trace_attributes
+from agentic_observability_sdk import setup, instrument_httpx, trace_attributes
 
-logging.basicConfig(level=logging.INFO)   # your own setup first: loggers filter before handlers
-init_logging()                            # INFO+ over OTLP -> Collector -> Loki; no-op without an endpoint
+setup("my-agent", app=app, log_dir="/app/logs")     # FastAPI app; an API behind an agent adds
+                                                    # trust_incoming_traceparent=True; Celery: celery_app=
+kb = instrument_httpx(httpx.Client(base_url=KB))    # calls carry the trace; an http.client line each
 
 log = logging.getLogger(__name__)
 log.info("turn.done", extra={"ms": 412, "sources": 6})   # an event name + fields, never the user's text
@@ -67,25 +67,30 @@ with trace_attributes(user_id=browser_id, session_id=thread_id):   # opaque ids 
     run(question)                                                 # a @trace_agent function
 ```
 
-A line written inside a `@trace_agent` span carries its trace id, so Grafana links it to the trace in LangFuse.
-`from agentic_observability_sdk.logs import init_logging` works without `langfuse` installed. See
-[CONTRACT.md §8](../CONTRACT.md).
+`setup()` replaces the process's logging and never raises:
 
-### Redaction (SDK 0.6.0)
+| Where | What | Level |
+|---|---|---|
+| console (`docker logs`) | plain text with `[trace_id]` | the baseline: `LOG_LEVEL` (default INFO) |
+| `<log_dir>/<service>.log` | JSON lines (traceback included), daily + 50 MB rotation, gzipped, 7 days | everything the loggers produce |
+| OTLP → Collector → Loki | when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | INFO and above |
 
-```python
-from agentic_observability_sdk import install_redaction, redact_text
+- **Every handler** redacts (see "Redaction") and stamps the trace id; noisy libraries (`urllib3`, `httpx`,
+  `httpx2`, `openai`, `kombu` ...) are held at WARNING; uncaught exceptions in any thread are logged CRITICAL.
+- **DEBUG without a restart:** write `<log_dir>/log-level.json`, e.g.
+  `{"level": "DEBUG", "loggers": ["my_agent"], "until": "2026-12-01T12:15:00Z", "set_by": "me"}`. Re-read every
+  5 s; capped at 2 hours; DEBUG reaches the file only. Name `agentic_observability_sdk.http` to also log request
+  and response bodies (JSON, 8 KB, redacted).
+- **Requests** (`app=`): one `http.request` line each (route template, never the path or query; status; ms;
+  sizes), in the request's trace; a crash logged with its traceback, in the trace. The trace the handler chose
+  (`@trace_agent`, `trace_context`) comes back as the `traceparent` response header, with no route code.
+- **Uvicorn:** its server log (start-up, failures) goes through the handlers; its access log is off (it prints
+  query strings).
+- `annotate(**metadata)` adds metadata to the current trace step, best-effort.
+- Tests: `agentic_observability_sdk.testing.capture_logs()` + `assert_no_text(records, "user text")`.
 
-logging.basicConfig(level=logging.INFO)   # your handlers first
-install_redaction()                       # every root handler: console, files (init_logging's has it already)
-```
-
-One rule set, `agentic_observability_sdk/redaction_rules.json`, scrubs keys, tokens, `Authorization` values,
-`password=`-style assignments, secret-named fields and emails from every log line **before any handler writes
-it**: the formatted message (secrets passed as `args` too), the exception's traceback, and each `extra={...}`
-field. The Collector's `transform/log_redaction` is generated from the same file (`scripts/gen-collector-config.py`)
-and redacts again; `scripts/check_collector_redaction.py` proves both give the same result on the file's examples.
-Redaction catches secrets, which have a shape. It can't recognise a user's question: keep that out of logs.
+0.6.0 removed `init_logging()` / `flush_logging()` / `shutdown_logging()` from the public names: `setup()`
+(and `flush()`) replace them. See [CONTRACT.md §8](../CONTRACT.md).
 
 ### Scores (SDK 0.5.0)
 
