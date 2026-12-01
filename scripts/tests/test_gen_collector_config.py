@@ -116,3 +116,49 @@ def test_every_component_referenced_is_defined_and_vice_versa():
 def test_registry_validation(text, msg):
     with pytest.raises(gencfg.RegistryError, match=msg):
         gencfg.load_registry(text)
+
+
+# ── Log redaction: generated from the SDK's rule file (docs/PLAN_request_logs_and_debug.md §2.2) ──────────
+
+
+def _redaction_statements() -> list[str]:
+    cfg = _render(MULTI)
+    return cfg["processors"]["transform/log_redaction"]["log_statements"][0]["statements"]
+
+
+def test_every_rule_is_applied_to_the_body_and_to_every_attribute():
+    rules = gencfg.load_redaction_rules()
+    statements = _redaction_statements()
+    for rule in rules["patterns"]:
+        regex = rule["regex"].replace("$", "$$")
+        assert any(s.startswith("replace_pattern(body, ") and regex in s.replace("\\\\", "\\").replace('\\"', '"')
+                   for s in statements), rule["name"]
+        assert any(s.startswith('replace_all_patterns(attributes, "value", ') and
+                   regex in s.replace("\\\\", "\\").replace('\\"', '"') for s in statements), rule["name"]
+    assert sum(s.startswith("replace_pattern(body, ") for s in statements) == len(rules["patterns"])
+    assert statements[-1].startswith("delete_matching_keys(attributes, ")
+
+
+def test_the_rules_run_in_the_file_order():
+    names = [r["name"] for r in gencfg.load_redaction_rules()["patterns"]]
+    text = gencfg.render(gencfg.load_registry(MULTI), TEMPLATE)
+    positions = [text.index(f"# {n}\n") for n in names]
+    assert positions == sorted(positions)
+
+
+def test_escaping_survives_yaml_quotes_and_config_expansion():
+    """A rule with every awkward character: backslash, both quotes, and $ (config expansion)."""
+    rules = {"patterns": [{"name": "awkward", "regex": r"a\s" + "\"b'c$", "replacement": "$1x\""}],
+             "sensitive_keys": {"regex": "^k$"}}
+    text = gencfg.render(gencfg.load_registry(MULTI), TEMPLATE, redaction=rules)
+    st = yaml.safe_load(text)["processors"]["transform/log_redaction"]["log_statements"][0]["statements"]
+    # The statement as YAML hands it to the Collector: OTTL escapes (\\ and \"), and "$$" for config expansion.
+    assert st[0] == r'''replace_pattern(body, "a\\s\"b'c$$", "$$1x\"")'''
+    assert st[-1] == 'delete_matching_keys(attributes, "^k$$")'
+
+
+def test_the_redaction_processor_runs_on_logs_only():
+    cfg = _render(MULTI)
+    for name, pipeline in cfg["service"]["pipelines"].items():
+        has = "transform/log_redaction" in pipeline.get("processors", [])
+        assert has == name.startswith("logs"), name

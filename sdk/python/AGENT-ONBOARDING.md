@@ -301,6 +301,9 @@ written inside a `@trace_agent` call carry that trace's id: in Grafana → Explo
 LangFuse" on a line opens its trace. Log events with fields (`log.info("turn.done", extra={"ms": 412})`),
 never the user's question or the answer: LangFuse already holds those. Details: CONTRACT.md §8.
 
+From SDK 0.6.0 the OTLP handler redacts each record in the process first, with the platform's shared rules,
+and `install_redaction()` adds the same filter to your own console and file handlers (README, "Redaction").
+
 ### 4b. Wrap agent entry points with `@trace_agent`
 
 ```python

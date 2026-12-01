@@ -51,6 +51,10 @@ _EXPORTS = {
     "init_logging": "logs",
     "flush_logging": "logs",
     "shutdown_logging": "logs",
+    # Log redaction (no langfuse): the platform's one rule set, on every handler (redaction_rules.json)
+    "install_redaction": "redaction",
+    "redact_text": "redaction",
+    "redact_value": "redaction",
 }
 
 __all__ = list(_EXPORTS)

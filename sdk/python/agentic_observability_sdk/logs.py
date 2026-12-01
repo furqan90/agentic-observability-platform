@@ -33,6 +33,7 @@ import threading
 import warnings
 
 from .project import PROJECT_ATTR, get_project
+from .redaction import add_to_handler
 from .resource import build_resource
 
 _lock = threading.Lock()
@@ -140,6 +141,9 @@ def _make_handler(level: int, provider) -> logging.Handler:
             warnings.simplefilter("ignore", DeprecationWarning)
             handler = LoggingHandler(level=level, logger_provider=provider)
     handler.addFilter(_ExportPathFilter())
+    # The platform's redaction (redaction_rules.json), before the record is translated: OTLP never carries a
+    # secret, whatever the app's other handlers do. The Collector redacts again from the same rules.
+    add_to_handler(handler)
     return handler
 
 

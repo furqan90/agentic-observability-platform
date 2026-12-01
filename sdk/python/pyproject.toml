@@ -42,6 +42,10 @@ build-backend = "setuptools.build_meta"
 where = ["."]
 include = ["agentic_observability_sdk*"]
 
+# The redaction rules ship inside the package (redaction.py reads them with importlib.resources).
+[tool.setuptools.package-data]
+agentic_observability_sdk = ["redaction_rules.json"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"

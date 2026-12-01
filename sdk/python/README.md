@@ -71,6 +71,22 @@ A line written inside a `@trace_agent` span carries its trace id, so Grafana lin
 `from agentic_observability_sdk.logs import init_logging` works without `langfuse` installed. See
 [CONTRACT.md §8](../CONTRACT.md).
 
+### Redaction (SDK 0.6.0)
+
+```python
+from agentic_observability_sdk import install_redaction, redact_text
+
+logging.basicConfig(level=logging.INFO)   # your handlers first
+install_redaction()                       # every root handler: console, files (init_logging's has it already)
+```
+
+One rule set, `agentic_observability_sdk/redaction_rules.json`, scrubs keys, tokens, `Authorization` values,
+`password=`-style assignments, secret-named fields and emails from every log line **before any handler writes
+it**: the formatted message (secrets passed as `args` too), the exception's traceback, and each `extra={...}`
+field. The Collector's `transform/log_redaction` is generated from the same file (`scripts/gen-collector-config.py`)
+and redacts again; `scripts/check_collector_redaction.py` proves both give the same result on the file's examples.
+Redaction catches secrets, which have a shape. It can't recognise a user's question: keep that out of logs.
+
 ### Scores (SDK 0.5.0)
 
 ```python
