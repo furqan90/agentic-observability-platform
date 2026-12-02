@@ -33,6 +33,11 @@ def _mark_agent_span(name: str) -> None:
     also counting its tool and LLM child spans.
     """
     otel_trace.get_current_span().set_attribute("agent.name", name)
+    # Inside an HTTP request served by the SDK's middleware, this trace becomes the request's
+    # (traceparent response header, request line): no route code needed (request_scope.py).
+    from . import request_scope
+
+    request_scope.note_current()
 
 
 def trace_agent(name: str, tags: list[str] | None = None, user_id: str | None = None):

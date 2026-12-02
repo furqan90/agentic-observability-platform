@@ -1,6 +1,6 @@
 [project]
 name = "agentic-observability-sdk"
-version = "0.5.0"
+version = "0.6.0"
 description = "agent instrumentation facade (LangFuse v4 + OpenTelemetry). Agents import this, never langfuse directly."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -41,6 +41,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["agentic_observability_sdk*"]
+
+# The redaction rules ship inside the package (redaction.py reads them with importlib.resources).
+[tool.setuptools.package-data]
+agentic_observability_sdk = ["redaction_rules.json"]
 
 [tool.ruff]
 line-length = 100

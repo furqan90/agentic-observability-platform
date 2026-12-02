@@ -108,7 +108,7 @@ python -c "from agentic_observability_sdk import get_tracer, trace_agent, trace_
 
 python -c "from importlib.metadata import version; from agentic_observability_sdk import get_project; print(version('agentic-observability-sdk'))"
 # Expected: 0.3.0 or later. An ImportError means the SDK is too old for LANGFUSE_PROJECT.
-# 0.4.0 or later for logs (init_logging) and per-request users (trace_attributes).
+# 0.4.0 or later for per-request users (trace_attributes); 0.6.0 or later for setup() (logging).
 ```
 
 The package pulls in its own dependencies (`langfuse`, `opentelemetry-sdk`,
@@ -284,20 +284,21 @@ Put this at the top of your entry point (`main.py`, `app.py`, FastAPI lifespan, 
 The `atexit` registration is critical for CLI tools or short-lived scripts — without it,
 spans buffered in the `BatchSpanProcessor` may not flush before the process exits.
 
-### 4a+. Ship your logs (SDK 0.4.0)
+### 4a+. Set up logging (SDK 0.6.0)
 
 ```python
-import logging
-from agentic_observability_sdk import get_tracer, init_logging
+from agentic_observability_sdk import get_tracer, setup
 
-logging.basicConfig(level=logging.INFO)   # your handlers and levels first
 get_tracer()
-init_logging()                            # adds one OTLP handler to the root logger
+setup("my-agent", app=app, log_dir="/app/logs")   # app: your FastAPI app (omit for a script)
 ```
 
-Your console and file logs don't change. INFO and above also go to the Collector, which redacts
-secrets and emails, drops DEBUG and health-check lines, and stores them in Loki for 30 days. Lines
-written inside a `@trace_agent` call carry that trace's id: in Grafana → Explore → Loki, "Open in
+`setup()` replaces your logging set-up (drop `logging.basicConfig`): console with the trace id at
+`LOG_LEVEL`, JSON-lines files in `log_dir` with every level, and INFO and above to the Collector, which stores
+them in Loki for 30 days. Every line is redacted first (keys, tokens, passwords, emails) with the platform's
+shared rules. With `app=`, each request gets one `http.request` line and the turn's `traceparent` as a response
+header. DEBUG can be switched on for a while without a restart (`log_dir/log-level.json`, README "Logging").
+Lines written inside a `@trace_agent` call carry that trace's id: in Grafana → Explore → Loki, "Open in
 LangFuse" on a line opens its trace. Log events with fields (`log.info("turn.done", extra={"ms": 412})`),
 never the user's question or the answer: LangFuse already holds those. Details: CONTRACT.md §8.
 

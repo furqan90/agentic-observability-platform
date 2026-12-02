@@ -1,0 +1,116 @@
+{
+  "_about": [
+    "The platform's one set of log redaction rules (docs/PLAN_request_logs_and_debug.md, section 2.2).",
+    "Enforced twice: in each process by the SDK (agentic_observability_sdk.redaction, on every log handler), and",
+    "in the Collector, whose transform/log_redaction statements are generated from this file by",
+    "scripts/gen-collector-config.py. Edit here only, then regenerate; tests run every example below at both.",
+    "Patterns must work in Python's re and the Collector's RE2: no lookbehind, no backreferences.",
+    "A replacement's $1 is the pattern's first group. Order matters: rules run top to bottom.",
+    "Redaction catches secrets, which have a shape. It can't recognise a user's question or comment: those are",
+    "kept out of shipped logs by level and place, not by these rules."
+  ],
+  "version": 1,
+  "patterns": [
+    {
+      "name": "openai_style_key",
+      "regex": "sk-[A-Za-z0-9_-]{16,}",
+      "replacement": "sk-<redacted>",
+      "must_change": [
+        ["key sk-ZZZZZZZZZZZZZZZZZZZZZZZZ in use", "key sk-<redacted> in use"],
+        ["sk-proj-abc_DEF-0123456789xyz", "sk-<redacted>"]
+      ],
+      "must_keep": ["task-list", "sk-short", "desk-1234"]
+    },
+    {
+      "name": "authorization_header_with_scheme",
+      "_note": "Two rules, not one with an optional scheme: that one, run again on its own output, matched the word 'Bearer' as the token ('Authorization: <redacted> <redacted>'). Lines are redacted twice (in process, then the Collector), so every rule must be idempotent.",
+      "regex": "(?i)(authorization:\\s*(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]+",
+      "replacement": "$1<redacted>",
+      "must_change": [
+        ["Authorization: Bearer eyJfake.token_value", "Authorization: Bearer <redacted>"],
+        ["authorization: Basic cGs6c2s=", "authorization: Basic <redacted>"]
+      ],
+      "must_keep": ["no authorization needed", "Authorization header missing", "Authorization: Bearer <redacted>"]
+    },
+    {
+      "name": "authorization_header_raw",
+      "_note": "No scheme: a raw credential of 8+ characters, so the scheme words themselves ('Bearer', 'Basic') never match.",
+      "regex": "(?i)(authorization:\\s*)[A-Za-z0-9._~+/=-]{8,}",
+      "replacement": "$1<redacted>",
+      "must_change": [
+        ["AUTHORIZATION: rawtoken123", "AUTHORIZATION: <redacted>"]
+      ],
+      "must_keep": ["Authorization: <redacted>", "Authorization: Basic <redacted>"]
+    },
+    {
+      "name": "bearer_or_basic_token",
+      "_note": "A token-shaped value of 20+ characters only: 'a basic question' or 'the bearer of news' is prose.",
+      "regex": "(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}",
+      "replacement": "$1 <redacted>",
+      "must_change": [
+        ["sent Bearer eyJhbGciOi.abc-def_ghi to the API", "sent Bearer <redacted> to the API"],
+        ["basic cGstbGYtMTIzNDU2Nzg6c2stbGYtOTg3Ng==", "basic <redacted>"]
+      ],
+      "must_keep": ["a basic question", "basic.", "the bearer of news", "basic responsibilities"]
+    },
+    {
+      "name": "secret_header_line",
+      "regex": "(?i)\\b((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n]+",
+      "replacement": "$1: <redacted>",
+      "must_change": [
+        ["X-API-Key: abc123", "X-API-Key: <redacted>"],
+        ["Cookie: session=abc; csrftoken=def", "Cookie: <redacted>"]
+      ],
+      "must_keep": ["cookie policy", "api-key rotation planned"]
+    },
+    {
+      "name": "secret_assignment",
+      "regex": "(?i)\\b((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"',;]+",
+      "replacement": "$1=<redacted>",
+      "must_change": [
+        ["password=hunter2 and more", "password=<redacted> and more"],
+        ["GET /x?api_key=abc123&page=2", "GET /x?api_key=<redacted>&page=2"],
+        ["access_token=eyJ.a.b", "access_token=<redacted>"],
+        ["CLIENT_SECRET=s3cr3t", "CLIENT_SECRET=<redacted>"]
+      ],
+      "must_keep": ["input_tokens=300", "max_tokens=256", "tokens=1200", "password reset requested"]
+    },
+    {
+      "name": "secret_field",
+      "regex": "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")[^\"]*\"",
+      "replacement": "$1<redacted>\"",
+      "must_change": [
+        ["{\"password\": \"hunter2\", \"user\": \"a\"}", "{\"password\": \"<redacted>\", \"user\": \"a\"}"],
+        ["{\"api_key\":\"abc\"}", "{\"api_key\":\"<redacted>\"}"],
+        ["{\"Authorization\": \"Bearer x\"}", "{\"Authorization\": \"<redacted>\"}"]
+      ],
+      "must_keep": ["{\"tokens\": \"300\"}", "{\"input_tokens\": 300}"]
+    },
+    {
+      "name": "jwt",
+      "_note": "A bare JSON Web Token: three base64url segments, the first starting eyJ (base64 of an opening brace and quote). The prefix keeps dotted identifiers out.",
+      "regex": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+      "replacement": "<jwt>",
+      "must_change": [
+        ["id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlLXZhbHVl end", "id <jwt> end"]
+      ],
+      "must_keep": ["retrieval_core.utils.logger", "eyJshort.ab.cd", "v1.2.3"]
+    },
+    {
+      "name": "email",
+      "regex": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+      "replacement": "<email>",
+      "must_change": [
+        ["contact smoke.check@example.test now", "contact <email> now"]
+      ],
+      "must_keep": ["user@localhost", "@mention", "a.b@c"]
+    }
+  ],
+  "sensitive_keys": {
+    "_about": "Structured fields (a log call's extra={...}, nested dicts in bodies) whose NAME is one of these have their whole value replaced. Exact names, case-insensitive: 'tokens' or 'input_tokens' are counts, not secrets.",
+    "regex": "(?i)^(?:x[_-])?(?:authorization|proxy[_-]authorization|cookie|set[_-]cookie|password|passwd|secret|client[_-]?secret|api[_-]?key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|credentials?)$",
+    "replacement": "<redacted>",
+    "must_match": ["Authorization", "password", "api_key", "X-API-Key", "access_token", "token", "Cookie", "credential"],
+    "must_not_match": ["tokens", "input_tokens", "output_tokens", "token_count", "turn", "comment_chars"]
+  }
+}

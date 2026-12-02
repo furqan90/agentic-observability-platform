@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""The Collector's log redaction, checked against the SDK's on the shared test corpus (docs/PLAN_request_logs_and_debug.md §2.2).
+
+Runs the real Collector image with only the generated ``transform/log_redaction`` processor (taken from
+otel/otel-collector-config.yaml), sends every example in the rule file through it as a log body and as a string
+attribute, reads what comes out (file exporter), and compares each with what the SDK's in-process redaction
+gives for the same text. Also sends the SDK's output again, since a real line is redacted twice (in process,
+then here), and checks attributes named like a secret are dropped.
+
+    python scripts/check_collector_redaction.py          # needs Docker; exits 1 on any difference
+
+The two enforcement points share one rule file; this is what proves they also share one behaviour (Python's
+re and the Collector's RE2 differ in places, and three layers of escaping sit between the file and RE2).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "sdk" / "python"))
+from agentic_observability_sdk.redaction import redact_text, rules  # noqa: E402
+
+IMAGE = "otel/opentelemetry-collector-contrib:0.153.0"     # as docker-compose/docker-compose.yml
+PORT = int(os.environ.get("REDACTION_CHECK_PORT", "14318"))
+NAME = "aos-redaction-check"
+
+
+def collector_config() -> dict:
+    generated = yaml.safe_load((ROOT / "otel" / "otel-collector-config.yaml").read_text(encoding="utf-8"))
+    return {
+        "receivers": {"otlp": {"protocols": {"http": {"endpoint": "0.0.0.0:4318"}}}},
+        "processors": {"transform/log_redaction": generated["processors"]["transform/log_redaction"]},
+        "exporters": {"file": {"path": "/out/logs.json"}},
+        "service": {"pipelines": {"logs": {"receivers": ["otlp"], "processors": ["transform/log_redaction"],
+                                           "exporters": ["file"]}}},
+    }
+
+
+def cases() -> list[dict]:
+    data = rules()
+    texts = []
+    for rule in data["patterns"]:
+        texts += [before for before, _ in rule["must_change"]] + list(rule["must_keep"])
+    out = []
+    for i, text in enumerate(dict.fromkeys(texts)):
+        expected = redact_text(text)
+        out.append({"id": f"c{i}", "text": text, "expected": expected})
+        out.append({"id": f"c{i}-again", "text": expected, "expected": redact_text(expected)})
+    return out
+
+
+def otlp_body(items: list[dict], keys: list[str]) -> dict:
+    records = []
+    for c in items:
+        records.append({
+            "body": {"stringValue": c["text"]},
+            "attributes": [{"key": "case", "value": {"stringValue": c["id"]}},
+                           {"key": "detail", "value": {"stringValue": c["text"]}}],
+        })
+    records.append({
+        "body": {"stringValue": "keys"},
+        "attributes": [{"key": "case", "value": {"stringValue": "keys"}}]
+                      + [{"key": k, "value": {"stringValue": "value-of-" + k}} for k in keys],
+    })
+    return {"resourceLogs": [{"resource": {"attributes": []}, "scopeLogs": [{"logRecords": records}]}]}
+
+
+def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+
+
+def main() -> int:
+    data = rules()
+    keys = list(data["sensitive_keys"]["must_match"]) + list(data["sensitive_keys"]["must_not_match"])
+    items = cases()
+    work = Path(tempfile.mkdtemp(prefix="aos-redaction-"))
+    (work / "cfg").mkdir()
+    (work / "out").mkdir()
+    os.chmod(work / "out", 0o777)
+    (work / "cfg" / "config.yaml").write_text(yaml.safe_dump(collector_config(), sort_keys=False), encoding="utf-8")
+    docker("rm", "-f", NAME, check=False)
+    try:
+        docker("run", "-d", "--name", NAME, "--user", "0", "-p", f"127.0.0.1:{PORT}:4318",
+               "-v", f"{work / 'cfg'}:/cfg:ro", "-v", f"{work / 'out'}:/out", IMAGE, "--config", "/cfg/config.yaml")
+        body = json.dumps(otlp_body(items, keys)).encode()
+        for attempt in range(60):
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/logs", data=body,
+                                             headers={"Content-Type": "application/json"}, method="POST")
+                urllib.request.urlopen(req, timeout=5).read()
+                break
+            except OSError:
+                time.sleep(1)
+        else:
+            print("FAIL: the Collector never accepted the records")
+            print(docker("logs", NAME, check=False).stderr[-2000:])
+            return 1
+        out_file = work / "out" / "logs.json"
+        got: dict[str, dict] = {}
+        for _ in range(30):
+            if out_file.exists() and out_file.stat().st_size:
+                for line in out_file.read_text(encoding="utf-8").splitlines():
+                    for rl in json.loads(line).get("resourceLogs", []):
+                        for sl in rl.get("scopeLogs", []):
+                            for r in sl.get("logRecords", []):
+                                attrs = {a["key"]: a["value"].get("stringValue") for a in r.get("attributes", [])}
+                                got[attrs.get("case", "?")] = {"body": r["body"].get("stringValue"), "attrs": attrs}
+                if len(got) == len(items) + 1:
+                    break
+            time.sleep(1)
+    finally:
+        logs = docker("logs", NAME, check=False)
+        docker("rm", "-f", NAME, check=False)
+        shutil.rmtree(work, ignore_errors=True)
+
+    failures = []
+    for c in items:
+        rec = got.get(c["id"])
+        if rec is None:
+            failures.append(f"{c['id']}: no record came out")
+            continue
+        for where, value in (("body", rec["body"]), ("attribute", rec["attrs"].get("detail"))):
+            if value != c["expected"]:
+                failures.append(f"{c['id']} {where}: {c['text']!r}\n      SDK:       {c['expected']!r}\n"
+                                f"      Collector: {value!r}")
+    key_rec = got.get("keys", {"attrs": {}})["attrs"]
+    for k in data["sensitive_keys"]["must_match"]:
+        if k in key_rec:
+            failures.append(f"attribute {k!r} named like a secret wasn't dropped")
+    for k in data["sensitive_keys"]["must_not_match"]:
+        if k not in key_rec:
+            failures.append(f"attribute {k!r} was dropped but isn't a secret name")
+
+    checked = len(items)
+    if failures:
+        print(f"FAIL: {len(failures)} difference(s) between the Collector and the SDK ({checked} cases)")
+        for f in failures:
+            print("  - " + f)
+        tail = (logs.stdout + logs.stderr)[-1500:]
+        if "error" in tail.lower():
+            print("Collector log tail:\n" + tail)
+        return 1
+    print(f"OK: the Collector and the SDK agree on all {checked} cases (body and attribute each), "
+          f"and on {len(keys)} attribute names")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

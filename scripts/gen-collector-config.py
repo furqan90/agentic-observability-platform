@@ -17,6 +17,7 @@ Requires PyYAML (pip install pyyaml).
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -27,6 +28,8 @@ ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "otel" / "projects.yaml"
 TEMPLATE = ROOT / "otel" / "otel-collector-config.tmpl.yaml"
 OUTPUT = ROOT / "otel" / "otel-collector-config.yaml"
+# The platform's one log redaction rule set, shared with the SDK (docs/PLAN_request_logs_and_debug.md §2.2).
+REDACTION_RULES = ROOT / "sdk" / "python" / "agentic_observability_sdk" / "redaction_rules.json"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
@@ -88,6 +91,33 @@ def load_registry(text: str) -> dict:
     return {"default": default, "projects": projects}
 
 
+def _ottl_string(text: str) -> str:
+    """*text* as an OTTL string literal inside a single-quoted YAML scalar. Three layers, inside out: OTTL
+    unescapes backslash and double quote; the Collector's config expansion turns "$$" into "$"; YAML doubles
+    a single quote."""
+    ottl = text.replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + ottl.replace("$", "$$").replace("'", "''") + '"'
+
+
+def redaction_statements(rules: dict) -> list[str]:
+    """transform/log_redaction statements from the shared rule file: each pattern on the body and on every
+    string attribute (extra fields, exception text), then attributes named like a secret deleted."""
+    out: list[str] = []
+    for rule in rules["patterns"]:
+        regex, repl = _ottl_string(rule["regex"]), _ottl_string(rule["replacement"])
+        out.append(f"          # {rule['name']}")
+        out.append(f"          - 'replace_pattern(body, {regex}, {repl})'")
+        out.append(f"          - 'replace_all_patterns(attributes, \"value\", {regex}, {repl})'")
+    keys = _ottl_string(rules["sensitive_keys"]["regex"])
+    out.append("          # attributes named like a secret (the SDK replaces their value; here they go)")
+    out.append(f"          - 'delete_matching_keys(attributes, {keys})'")
+    return out
+
+
+def load_redaction_rules() -> dict:
+    return json.loads(REDACTION_RULES.read_text(encoding="utf-8"))
+
+
 def _exporter_id(slug: str) -> str:
     return f"otlp_http/langfuse-{slug}"
 
@@ -96,7 +126,7 @@ def _pipeline_id(slug: str) -> str:
     return f"traces/langfuse-{slug}"
 
 
-def render(registry: dict, template: str) -> str:
+def render(registry: dict, template: str, redaction: "dict | None" = None) -> str:
     projects = registry["projects"]
     default = registry["default"]
 
@@ -149,6 +179,7 @@ def render(registry: dict, template: str) -> str:
         ("@@ROUTING_CONNECTOR@@", "\n".join(routing)),
         ("@@LANGFUSE_EXPORTERS@@", "\n".join(exporters)),
         ("@@PROJECT_PIPELINES@@", "\n".join(pipelines)),
+        ("@@LOG_REDACTION_STATEMENTS@@", "\n".join(redaction_statements(redaction or load_redaction_rules()))),
     ):
         if marker not in out:
             raise RegistryError(f"template is missing marker {marker}")
@@ -170,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         registry, rendered = generate()
-    except (RegistryError, yaml.YAMLError) as exc:
+    except (RegistryError, yaml.YAMLError, json.JSONDecodeError, KeyError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
