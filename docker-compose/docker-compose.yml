@@ -49,8 +49,12 @@ services:
       timeout: 3s
       retries: 5
 
+  # MinIO no longer publishes free images, so these are Chainguard's builds, pinned by digest (their free
+  # tier has only :latest). Keep both digests the same as in docker-compose.vm.yml.
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio@sha256:f6243be11aaaa2fe654d260558e2b3fcef50135e78a3abfd0db802b13444f059
+    # The image runs as 65532 and can't write a root-owned volume; minio/minio ran as root too.
+    user: "0"
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -66,15 +70,16 @@ services:
 
   # One-shot: create the langfuse bucket, then exit.
   minio-init:
-    image: minio/mc:latest
+    image: cgr.dev/chainguard/minio-client@sha256:11aa4baa385a6de421008f72d5019805475f2aa7d74d65d18b92c54986f36016
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 ${LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID} ${LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY} &&
-      mc mb -p local/${LANGFUSE_S3_EVENT_UPLOAD_BUCKET} &&
-      echo 'bucket ready'"
+    # No shell in this image: call mc directly, the alias given as MC_HOST_local (so the keys must be
+    # URL-safe). "mb -p" is a no-op when the bucket exists.
+    entrypoint: ["mc"]
+    command: ["mb", "-p", "local/${LANGFUSE_S3_EVENT_UPLOAD_BUCKET}"]
+    environment:
+      MC_HOST_local: http://${LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID}:${LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY}@minio:9000
 
   langfuse-worker:
     image: langfuse/langfuse-worker:3
