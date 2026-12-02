@@ -162,3 +162,13 @@ def test_the_redaction_processor_runs_on_logs_only():
     for name, pipeline in cfg["service"]["pipelines"].items():
         has = "transform/log_redaction" in pipeline.get("processors", [])
         assert has == name.startswith("logs"), name
+
+
+# ── feedback: blocks (services/feedback-api) ─────────────────────────────────────────────────────────────
+
+
+def test_a_feedback_block_is_checked_and_leaves_the_collector_config_alone():
+    with_feedback = MULTI.replace("  eka:\n", "  eka:\n    feedback:\n      context_keys: [sources]\n")
+    assert with_feedback != MULTI and _render(with_feedback) == _render(MULTI)
+    with pytest.raises(gencfg.RegistryError, match="type must be one of"):
+        gencfg.load_registry(MULTI.replace("  eka:\n", "  eka:\n    feedback: {kinds: {a: {type: text}}}\n"))

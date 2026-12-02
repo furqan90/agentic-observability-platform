@@ -23,7 +23,7 @@ See ``AGENT-ONBOARDING.md`` for the full walkthrough.
 
 from importlib import import_module
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 # name -> submodule that defines it
 _EXPORTS = {
@@ -55,6 +55,10 @@ _EXPORTS = {
     "annotate": "observability",                 # metadata on the current trace step (imports tracer lazily)
     # HTTP in and out on the trace (no langfuse; instrument_httpx needs httpx)
     "instrument_httpx": "http",
+    # Feedback on a trace, through the platform's feedback-api, SDK 0.6.1 (no langfuse)
+    "send_feedback": "feedback",
+    "withdraw_feedback": "feedback",
+    "FeedbackRefused": "feedback",
     # Log redaction (no langfuse): the platform's one rule set, on every handler (redaction_rules.json)
     "install_redaction": "redaction",
     "redact_text": "redaction",
