@@ -89,6 +89,8 @@ with trace_attributes(user_id=browser_id, session_id=thread_id):   # opaque ids 
 - `annotate(**metadata)` adds metadata to the current trace step, best-effort.
 - Tests: `agentic_observability_sdk.testing.capture_logs()` + `assert_no_text(records, "user text")`.
 
+How it works inside (the three outputs, the path to the Collector, the middleware): [HOW-LOGGING-WORKS.md](HOW-LOGGING-WORKS.md).
+
 0.6.0 removed `init_logging()` / `flush_logging()` / `shutdown_logging()` from the public names: `setup()`
 (and `flush()`) replace them. See [CONTRACT.md §8](../CONTRACT.md).
 
