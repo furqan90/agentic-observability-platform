@@ -137,6 +137,32 @@ services:
       - "127.0.0.1:4318:4318"   # OTLP HTTP
       - "127.0.0.1:8889:8889"   # Prometheus exporter (scraped by Prometheus)
 
+  # Feedback on any project's traces (services/feedback-api/README.md). Without FEEDBACK_KEY_<SLUG> it runs and
+  # refuses everyone. Its database, "feedback", is created on first start in the stack's Postgres.
+  feedback-api:
+    build:
+      context: ..
+      dockerfile: services/feedback-api/Dockerfile
+    image: feedback-api:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../otel/projects.yaml:/etc/feedback/projects.yaml:ro
+    # The non-default projects' LangFuse credentials and feedback keys.
+    env_file:
+      - path: ../otel/langfuse-projects.env
+        required: false
+    environment:
+      FEEDBACK_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/feedback
+      LANGFUSE_OTEL_AUTH: ${LANGFUSE_OTEL_AUTH}
+      FEEDBACK_KEY_AGENTS: ${FEEDBACK_KEY_AGENTS:-}      # the default project's key(s)
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: feedback-api
+      DEPLOY_ENV: ${DEPLOY_ENV:-local}
+    mem_limit: 256m
+
   prometheus:
     image: prom/prometheus:latest
     restart: unless-stopped

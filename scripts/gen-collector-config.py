@@ -17,6 +17,7 @@ Requires PyYAML (pip install pyyaml).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -35,6 +36,11 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 ROUTING_ID = "routing/langfuse_projects"
 PROJECT_ATTR = "tl.project"
+# The projects' feedback: blocks are checked with the feedback service's own rules (standard library only).
+_spec = importlib.util.spec_from_file_location(
+    "feedback_schema", ROOT / "services" / "feedback-api" / "feedback_api" / "schema.py")
+feedback_schema = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(feedback_schema)
 
 
 class RegistryError(ValueError):
@@ -67,6 +73,11 @@ def load_registry(text: str) -> dict:
             raise RegistryError(f"invalid project slug {slug!r}: must match {SLUG_RE.pattern}")
         if not isinstance(cfg, dict):
             raise RegistryError(f"project {slug!r}: settings must be a mapping")
+        if "feedback" in cfg:
+            try:
+                feedback_schema.load(slug, cfg["feedback"])
+            except feedback_schema.SchemaError as exc:
+                raise RegistryError(str(exc)) from None
         auth_env = cfg.get("auth_env") or default_auth_env(slug)
         if not ENV_RE.match(auth_env):
             raise RegistryError(f"project {slug!r}: invalid auth_env {auth_env!r}")

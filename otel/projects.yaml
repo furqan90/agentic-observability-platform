@@ -20,6 +20,9 @@
 #     endpoint          Optional per-project OTLP endpoint (e.g. a project that
 #                       lives on a different Langfuse instance during a migration).
 #     description       Free text, documentation only.
+#     feedback          Present (even empty): the project takes feedback through feedback-api, once
+#                       FEEDBACK_KEY_<SLUG> is set in the environment. Empty means the default kinds
+#                       (user_feedback with reasons, rating 1-5). Settings: services/feedback-api/README.md.
 
 langfuse_endpoint: http://langfuse-web:3000/api/public/otel
 
@@ -31,6 +34,7 @@ projects:
     # single-project env var name so existing deployments need no change.
     auth_env: LANGFUSE_OTEL_AUTH
     description: Default project (bootstrap). Catch-all for unknown/missing tl.project.
+    feedback:
 
   agentic-coding-platform:
     description: OpenCode + LiteLLM proxy (agentic-coding-platform repo)
