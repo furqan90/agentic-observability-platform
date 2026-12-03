@@ -68,7 +68,8 @@ controls.
 | `DELETE /v1/feedback` | Withdraw: body with `target`, `kind`, `judge`. Its scores are deleted |
 | `GET /v1/feedback` | The project's feedback: `trace_id`, `kind`, `judge_kind`, `since`, `limit` (at most 500) |
 | `GET /v1/schema` | The project's kinds, reasons and limits |
-| `GET /health` | The database answers |
+| `GET /live` | The process answers. For a liveness check: a database that is down doesn't need a restart |
+| `GET /health` | The database answers too. For a readiness check |
 
 - **`target`:** `{trace_id}`, `{trace_id, observation_id}` (one step) or `{session_id}`.
 - **`judge.kind`:** `human`, `agent`, `evaluator`, `ci` or `outcome`.
@@ -79,6 +80,8 @@ controls.
 
 ## Good to know
 
+- **Its database:** `FEEDBACK_DATABASE_URL`. If it doesn't exist, the service creates it, when the user may. Otherwise
+  create it yourself, owned by that user: the service makes its own table in it and needs no other right.
 - **LangFuse applies deletes minutes late** (263 seconds measured). A withdrawn vote or dropped reason stays visible
   until then. An id that was deleted is never reused, so a late delete can't remove something chosen again.
 - **LangFuse's API hides scores whose trace it doesn't have.** The score is there once the trace arrives.

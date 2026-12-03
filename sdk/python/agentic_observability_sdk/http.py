@@ -35,7 +35,7 @@ __all__ = ["RequestLogMiddleware", "instrument_httpx", "install_middleware"]
 log = logging.getLogger("agentic_observability_sdk.http")
 
 BODY_LIMIT = 8 * 1024
-DEFAULT_SKIP = ("/health", "/healthz", "/ready", "/metrics")
+DEFAULT_SKIP = ("/health", "/healthz", "/live", "/livez", "/ready", "/metrics")
 
 
 def _caller(user_agent: str) -> str:

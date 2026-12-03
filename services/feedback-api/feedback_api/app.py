@@ -4,7 +4,8 @@
     DELETE /v1/feedback   withdraw (body: target, kind, judge)
     GET    /v1/feedback   this project's feedback     ?trace_id= &kind= &judge_kind= &since= &limit=
     GET    /v1/schema     this project's kinds, reasons and limits, for a UI
-    GET    /health        the database answers
+    GET    /live          the process answers (no database: restart it only when this fails)
+    GET    /health        the database answers too (ready for requests)
 
 Auth: `Authorization: Bearer <project feedback key>`. The key decides the project; nothing in a body can name
 another one. The key belongs on your server, never in a browser.
@@ -136,6 +137,11 @@ async def listing(request: Request, project=Depends(caller), trace_id: str | Non
 async def own_schema(project=Depends(caller)):
     return {"project": project.slug, **project.schema, "judges": schema.JUDGES, "limits": {
         "comment": schema.COMMENT_MAX, "correction": schema.CORRECTION_MAX, "expected_sources": schema.SOURCES_MAX}}
+
+
+@app.get("/live")
+async def live():
+    return {"status": "alive"}
 
 
 @app.get("/health")

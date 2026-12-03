@@ -35,6 +35,8 @@ projects:
     auth_env: LANGFUSE_OTEL_AUTH
     description: Default project (bootstrap). Catch-all for unknown/missing tl.project.
     feedback:
+      # Default kinds (user_feedback, rating). Facts an app may attach to a vote; anything else is refused.
+      context_keys: [sources, sources_cited, truncated, duration_ms, has_overrides, agent_version]
 
   agentic-coding-platform:
     description: OpenCode + LiteLLM proxy (agentic-coding-platform repo)

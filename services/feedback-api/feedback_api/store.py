@@ -35,17 +35,30 @@ WHERE = " and ".join(f"{c} = %({c})s" for c in IDENTITY)
 
 
 def ensure_database(dsn: str) -> None:
-    """Create the database the DSN names when it doesn't exist yet (an existing stack's first start)."""
+    """Create the database the DSN names when it doesn't exist yet (an existing stack's first start).
+
+    One that exists is only connected to: its user needs no right to create databases, nor the "postgres" database.
+    """
+    try:
+        psycopg.connect(dsn).close()
+        return
+    except psycopg.OperationalError as e:                             # missing, or something else: libpq gives no code
+        refused = e
     info = psycopg.conninfo.conninfo_to_dict(dsn)
     name = info.get("dbname", "")
-    if not re.match(r"^[a-z][a-z0-9_]*$", name):
-        raise ValueError("FEEDBACK_DATABASE_URL must name a database in lowercase letters, digits and _")
     with psycopg.connect(psycopg.conninfo.make_conninfo(**{**info, "dbname": "postgres"}), autocommit=True) as c:
-        if not c.execute("select 1 from pg_database where datname = %s", (name,)).fetchone():
-            try:
-                c.execute(f'create database "{name}"')
-            except (psycopg.errors.DuplicateDatabase, psycopg.errors.UniqueViolation):
-                pass                                                  # another worker was first
+        if c.execute("select 1 from pg_database where datname = %s", (name,)).fetchone():
+            raise refused
+        if not re.match(r"^[a-z][a-z0-9_]*$", name):
+            raise ValueError("FEEDBACK_DATABASE_URL must name an existing database, or one to create in lowercase letters, "
+                             "digits and _")
+        try:
+            c.execute(f'create database "{name}"')
+        except (psycopg.errors.DuplicateDatabase, psycopg.errors.UniqueViolation):
+            pass                                                      # another worker was first
+        except psycopg.errors.InsufficientPrivilege:
+            raise RuntimeError(f"The database {name!r} doesn't exist and this user may not create it. "
+                               "Create it, owned by this user.") from None
 
 
 def _lock(c, ident: dict) -> None:
