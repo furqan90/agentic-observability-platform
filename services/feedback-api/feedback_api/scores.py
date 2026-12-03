@@ -7,6 +7,10 @@ from 5 seconds up to an hour apart.
 **An id that was deleted is never used again.** LangFuse accepts a delete at once and carries it out minutes later,
 removing whatever then has that id: a score created again in between was shown, then lost (seen 2026-12-02, LangFuse
 3.178, after 263 s). So the row counts each id's deletions (``deleted_ids``), and a reason chosen again gets a new one.
+LangFuse runs one delete request every two minutes, so an accepted one is never sent again.
+
+**A score sent again is merged into the old one, not replaced** (seen 2026-12-03): a field left out keeps its old value,
+and lists are merged entry by entry. So the comment is always sent (null clears it), and metadata holds no lists.
 """
 
 from __future__ import annotations
@@ -58,9 +62,8 @@ def wanted(project, row: dict) -> list:
     value = row["value"]
     main = {**base, "id": _id(row, *_target(row), _who(row), row["kind"])[1], "name": row["kind"],
             "dataType": k["type"].upper(), "value": int(value) if isinstance(value, bool) else value,
-            "metadata": {**(row["context"] or {}), "judge": row["judge_kind"], "reasons": row["reasons"]}}
-    if row.get("comment"):
-        main["comment"] = row["comment"]
+            "comment": row.get("comment") or None,
+            "metadata": {**(row["context"] or {}), "judge": row["judge_kind"], "reasons": ", ".join(row["reasons"])}}
     return [main] + [{**base, "id": _id(row, *_target(row), _who(row), k["reason_score"], r)[1],
                       "name": k["reason_score"], "dataType": "CATEGORICAL", "value": r} for r in row["reasons"]]
 

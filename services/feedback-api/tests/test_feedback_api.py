@@ -41,7 +41,7 @@ projects:
 
 
 class LangFuse:
-    """Scores as LangFuse keeps them: upserted by id; a delete is accepted at once and carried out later, removing
+    """Scores as LangFuse keeps them: merged by id (a field left out keeps its old value); a delete is accepted at once and carried out later, removing
     whatever has the id by then (`late` = held until run_deletes()); `down` makes every call fail."""
 
     def __init__(self):
@@ -60,7 +60,8 @@ class LangFuse:
                     self.send_response(503)
                 elif self.command == "POST":
                     s = json.loads(body)
-                    fake.scores[s["id"]] = s
+                    old = fake.scores.get(s["id"], {})
+                    fake.scores[s["id"]] = {**old, **s, "metadata": {**old.get("metadata", {}), **s.get("metadata", {})}}
                     self.send_response(200)
                 else:
                     fake.held.append(self.path.rsplit("/", 1)[1])
@@ -168,6 +169,37 @@ def test_a_changed_vote_replaces_and_deletes_dropped_reasons(client, langfuse):
     assert (r.status_code, r.json()["replaced"]) == (200, True)
     settle(client, lambda: all_sent(client))
     assert langfuse.by_name() == [("user_feedback", 1)] and len(listed(client)) == 1
+
+
+def test_a_changed_vote_leaves_no_old_comment_or_reason_in_langfuse(client, langfuse):
+    """LangFuse merges: a comment left out would stay, and a metadata list would keep its old entries."""
+    vote(client, reasons=["Incomplete"], comment="private words")
+    settle(client, lambda: all_sent(client))
+    vote(client, value=True, reasons=[])
+    settle(client, lambda: all_sent(client))
+    [main] = langfuse.scores.values()
+    assert main["value"] == 1 and main["comment"] is None and main["metadata"]["reasons"] == ""
+    assert not any(isinstance(v, (list, dict)) for v in main["metadata"].values())
+
+
+def test_an_accepted_delete_is_not_sent_again_when_the_vote_changed_meanwhile(client, langfuse):
+    """Each delete takes LangFuse two minutes."""
+    from feedback_api import scores
+    store, projects = client.app.state.store, client.app.state.projects
+    vote(client, reasons=["Incomplete"])
+    settle(client, lambda: all_sent(client))
+    vote(client, value=True, reasons=[])
+    settle(client, lambda: any(c[0] == "DELETE" for c in langfuse.calls) and all_sent(client))
+    with store.pool.connection() as c:                     # as if that send were still under way …
+        c.execute("update feedback set stale_scores = '[\"gone\"]', scores_pending = true, next_try_at = now() + interval '1 hour'")
+        row = c.execute("select * from feedback").fetchone()
+    scores.send(projects["alpha"], row)
+    with store.pool.connection() as c:                     # … when the vote changes
+        c.execute("update feedback set version = version + 1, stale_scores = '[\"gone\", \"new\"]'")
+    store.sent(row)
+    with store.pool.connection() as c:
+        left = c.execute("select stale_scores, scores_pending from feedback").fetchone()
+    assert left == {"stale_scores": ["new"], "scores_pending": True}
 
 
 def test_other_judges_and_kinds_stand_beside_it(client, langfuse):
