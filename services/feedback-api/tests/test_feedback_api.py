@@ -366,6 +366,60 @@ def test_a_dead_database_says_try_again(client, monkeypatch):
     assert r.status_code == 503 and "Try again" in r.json()["detail"]
 
 
+def test_live_needs_no_database_and_health_does(client, monkeypatch):
+    def down(*a, **k):
+        raise psycopg.OperationalError("server closed the connection")
+    assert client.get("/health").status_code == 200
+    monkeypatch.setattr(client.app.state.store, "ping", down)
+    assert client.get("/live").json() == {"status": "alive"}
+    assert client.get("/health").status_code == 503
+
+
+@pytest.fixture
+def plain_user():
+    """A database user with no special rights, and a database it owns. Its name is one we wouldn't create."""
+    def drop(c):
+        c.execute('drop database if exists "own-feedback" with (force)')
+        c.execute("drop role if exists plain")
+    with psycopg.connect(DSN, autocommit=True) as c:
+        drop(c)
+        c.execute("create role plain login password 'plain' nosuperuser nocreatedb")
+        c.execute('create database "own-feedback" owner plain')
+        c.execute("revoke connect on database postgres from public")
+        yield lambda db: psycopg.conninfo.make_conninfo(DSN, user="plain", password="plain", dbname=db)
+        c.execute("grant connect on database postgres to public")
+        drop(c)
+
+
+def test_an_existing_database_needs_no_right_to_create_one(plain_user):
+    from feedback_api.store import Store, ensure_database
+    dsn = plain_user("own-feedback")
+    for _ in range(2):                                                # a first start, then a restart
+        ensure_database(dsn)
+        store = Store(dsn)
+        store.ping()
+        store.pool.close()
+
+
+def test_a_missing_database_is_created_or_the_error_says_what_to_do(plain_user):
+    from feedback_api.store import ensure_database
+    with psycopg.connect(DSN, autocommit=True) as c:
+        c.execute("grant connect on database postgres to public")
+        with pytest.raises(RuntimeError, match="may not create it"):
+            ensure_database(plain_user("not_there"))
+        with pytest.raises(ValueError, match="must name an existing database"):
+            ensure_database(plain_user("Not-There"))
+        ensure_database(psycopg.conninfo.make_conninfo(DSN, dbname="made_here"))
+        assert c.execute("select 1 from pg_database where datname = 'made_here'").fetchone()
+        c.execute("drop database made_here with (force)")
+
+
+def test_a_wrong_password_is_not_taken_for_a_missing_database(plain_user):
+    from feedback_api.store import ensure_database
+    with pytest.raises(psycopg.OperationalError, match="password"):
+        ensure_database(psycopg.conninfo.make_conninfo(plain_user("own-feedback"), password="wrong"))
+
+
 # ── The registry, and the SDK's client ───────────────────────────────────────
 
 

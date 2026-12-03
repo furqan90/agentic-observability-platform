@@ -916,7 +916,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=~\"hrp-pilot-agent|pilot-api\", deployment_environment=~\"$env\", tl_project=~\"$project\"} | detected_level=~\"error|warn\"",
+          "expr": "{service_name=~\"hrp-pilot-agent|pilot-api|feedback-api\", deployment_environment=~\"$env\", tl_project=~\"$project\"} | detected_level=~\"error|warn\"",
           "refId": "A",
           "legendFormat": "",
           "queryType": "range"
@@ -1103,8 +1103,8 @@
     {
       "type": "logs",
       "id": 23,
-      "title": "Every line of the turn, agent and API",
-      "description": "turn.start, each search on both sides, then turn.done or turn.failed. A trace id comes from LangFuse, or from any line's fields here.",
+      "title": "Every line of the turn: agent, API and feedback",
+      "description": "turn.start, each search on both sides, then turn.done or turn.failed, then any vote on the answer (feedback.received). A trace id comes from LangFuse, or from any line's fields here.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1115,7 +1115,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=~\"hrp-pilot-agent|pilot-api\"} | trace_id = \"$trace_id\"",
+          "expr": "{service_name=~\"hrp-pilot-agent|pilot-api|feedback-api\"} | trace_id = \"$trace_id\"",
           "refId": "A",
           "legendFormat": "",
           "queryType": "range"
