@@ -4,7 +4,6 @@ Internal observability for **all** agentic AI workloads. Agents run
 anywhere — AKS, a Teams bot, a client VM — and **phone home** with
 OpenTelemetry. Local-first, Azure-ready.
 
-> Full design rationale lives in [`observability-plan.md`](observability-plan.md).
 > A visual overview is in [`observability-architecture.html`](observability-architecture.html).
 
 ## How it fits together
@@ -65,10 +64,10 @@ from sdk.python import get_tracer, trace_agent, trace_tool, record_usage
 
 get_tracer()  # once at startup
 
-@trace_agent(name="eka-query-agent", tags=["eka", "rag"])
+@trace_agent(name="acme-query-agent", tags=["acme", "rag"])
 def run_agent(q: str) -> str:
     ...
-    record_usage("eka-query-agent", "gpt-4o", 1200, 350, 0.018)
+    record_usage("acme-query-agent", "gpt-4o", 1200, 350, 0.018)
     return answer
 ```
 
