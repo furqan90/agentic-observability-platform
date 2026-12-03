@@ -89,21 +89,14 @@ LANGFUSE_INIT_USER_PASSWORD=$(hex 12)
 POSTGRES_USER=langfuse
 POSTGRES_PASSWORD=$PG_PW
 POSTGRES_DB=langfuse
-DATABASE_URL=postgresql://langfuse:$PG_PW@postgres:5432/langfuse
+# The addresses (Postgres, ClickHouse, Redis, S3) are built by the compose file: bundled services by default.
 
 # ClickHouse
 CLICKHOUSE_USER=clickhouse
 CLICKHOUSE_PASSWORD=$CH_PW
-CLICKHOUSE_URL=http://clickhouse:8123
-CLICKHOUSE_MIGRATION_URL=clickhouse://clickhouse:9000
-
-# Redis
-REDIS_HOST=redis
-REDIS_PORT=6379
 
 # MinIO (S3 event upload)
 LANGFUSE_S3_EVENT_UPLOAD_BUCKET=langfuse
-LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT=http://minio:9000
 LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID=$S3_ID
 LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=$S3_SECRET
 LANGFUSE_S3_EVENT_UPLOAD_REGION=us-east-1

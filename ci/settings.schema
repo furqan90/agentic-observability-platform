@@ -7,6 +7,7 @@
 #
 # file      settings   <folder>/settings.env: in git, never a secret
 #           env        the .env (ENV_FILE), from the credential store: secrets, and LangFuse's own settings
+#           built      made by the compose file from settings and credentials: refused in any file
 #           projects   the projects env file (PROJECTS_ENV_FILE): the other projects' LangFuse keys and every
 #                      project's feedback key; a name ending in * is a prefix. The Collector and feedback-api read
 #                      these names from that file only, so one in the .env is refused
@@ -14,6 +15,7 @@
 # default   what applies when it's left out; "-" for nothing. Must match the compose file's ${NAME:-default}
 # kind      path      an absolute path on the Docker host, at least two folders deep, no spaces
 #           count     a whole number from 1
+#           host      a host name or address
 #           name      lower case letters, digits, "-" and "_"; starts with a letter or digit
 #           bind      a port, or an address and a port, as in Compose's "ports"
 #           url       http:// or https://
@@ -31,6 +33,15 @@ FEEDBACK_BIND                                settings  optional  127.0.0.1:8030 
 LANGFUSE_PUBLIC_URL                          settings  optional  http://localhost:3000   url     LangFuse as a browser reaches it: Grafana's "Open in LangFuse" links
 LOKI_RETENTION_DAYS                          settings  optional  30                      count   days Loki keeps logs
 PROMETHEUS_RETENTION_DAYS                    settings  optional  30                      count   days Prometheus keeps metrics
+# Where the data services are: the bundled ones by default (they still start). Credentials stay in the .env.
+POSTGRES_HOST                                settings  optional  postgres                host    Postgres (LangFuse, feedback-api, the exporter)
+POSTGRES_PORT                                settings  optional  5432                    count   Postgres port
+CLICKHOUSE_HOST                              settings  optional  clickhouse              host    ClickHouse (LangFuse's traces)
+CLICKHOUSE_HTTP_PORT                         settings  optional  8123                    count   ClickHouse HTTP port
+CLICKHOUSE_NATIVE_PORT                       settings  optional  9000                    count   ClickHouse native port (LangFuse's migrations)
+REDIS_HOST                                   settings  optional  redis                   host    Redis (LangFuse's queues)
+REDIS_PORT                                   settings  optional  6379                    count   Redis port
+S3_ENDPOINT                                  settings  optional  http://minio:9000       url     S3 or MinIO for LangFuse's events; an outside one needs its bucket made
 
 NEXTAUTH_SECRET                              env       required  -                       secret  LangFuse's session signing key
 SALT                                         env       required  -                       secret  LangFuse's API key hashing salt
@@ -38,7 +49,10 @@ ENCRYPTION_KEY                               env       required  -              
 POSTGRES_USER                                env       required  -                       secret  the stack's Postgres user
 POSTGRES_PASSWORD                            env       required  -                       secret  the stack's Postgres password
 POSTGRES_DB                                  env       required  -                       secret  LangFuse's Postgres database
-DATABASE_URL                                 env       required  -                       secret  LangFuse's Postgres address, with the password
+DATABASE_URL                                 built     optional  -                       secret  built from POSTGRES_* by the compose file
+CLICKHOUSE_URL                               built     optional  -                       url     built from CLICKHOUSE_HOST and CLICKHOUSE_HTTP_PORT
+CLICKHOUSE_MIGRATION_URL                     built     optional  -                       text    built from CLICKHOUSE_HOST and CLICKHOUSE_NATIVE_PORT
+LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT            built     optional  -                       url     built from S3_ENDPOINT
 CLICKHOUSE_USER                              env       required  -                       secret  ClickHouse user
 CLICKHOUSE_PASSWORD                          env       required  -                       secret  ClickHouse password
 LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID       env       required  -                       secret  MinIO / S3 access key
@@ -48,12 +62,7 @@ LANGFUSE_INIT_PROJECT_PUBLIC_KEY             env       optional  -              
 LANGFUSE_INIT_PROJECT_SECRET_KEY             env       optional  -                       secret  first install only: the default project's secret key
 LANGFUSE_INIT_USER_PASSWORD                  env       optional  -                       secret  first install only: the first user's password
 NEXTAUTH_URL                                 env       required  -                       url     LangFuse's own address, as a browser reaches it
-CLICKHOUSE_URL                               env       required  -                       url     ClickHouse's HTTP address
-CLICKHOUSE_MIGRATION_URL                     env       required  -                       text    ClickHouse's native address, for LangFuse's migrations (clickhouse://)
-REDIS_HOST                                   env       required  -                       text    Redis host
-REDIS_PORT                                   env       required  -                       count   Redis port
 LANGFUSE_S3_EVENT_UPLOAD_BUCKET              env       required  -                       text    MinIO / S3 bucket for LangFuse's events
-LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT            env       required  -                       url     MinIO / S3 address
 LANGFUSE_S3_EVENT_UPLOAD_REGION              env       required  -                       text    MinIO / S3 region
 LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE    env       optional  -                       text    "true" for MinIO
 LANGFUSE_INIT_ORG_ID                         env       optional  -                       text    first install only: the organisation's id
