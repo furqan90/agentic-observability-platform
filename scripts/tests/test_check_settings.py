@@ -29,12 +29,7 @@ FEEDBACK_BIND=127.0.0.1:8030
 # Masked, as ci/deploy.sh hands it over: the schema's non-secret values, "x" for the others.
 ENV = "\n".join(f"{e.name}=x" for e in SCHEMA if e.file == "env" and e.kind == "secret") + """
 NEXTAUTH_URL=http://localhost:3000
-CLICKHOUSE_URL=http://clickhouse:8123
-CLICKHOUSE_MIGRATION_URL=clickhouse://clickhouse:9000
-REDIS_HOST=redis
-REDIS_PORT=6379
 LANGFUSE_S3_EVENT_UPLOAD_BUCKET=langfuse
-LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT=http://minio:9000
 LANGFUSE_S3_EVENT_UPLOAD_REGION=auto
 LANGFUSE_OTEL_AUTH=x
 """
@@ -71,6 +66,8 @@ def test_a_complete_folder_passes_with_defaults_filled_in(tmp_path, capsys):
     ("LANGFUSE_PUBLIC_URL=langfuse.example.com", "LANGFUSE_PUBLIC_URL: an http://"),
     ("BACKUP_DIR=/srv/obs/stack/backups", "BACKUP_DIR can't be inside OBS_DIR"),
     ("just words", "not NAME=value"),
+    ("POSTGRES_HOST=db.example.com:5432", "POSTGRES_HOST: a host name"),
+    ("DATABASE_URL=postgresql://u:p@db/x", "DATABASE_URL is built by the compose file"),
 ])
 def test_a_wrong_setting_is_refused(tmp_path, capsys, line, why):
     assert checkset.main(run(tmp_path, settings=SETTINGS + line + "\n")) == 1
@@ -90,7 +87,7 @@ def test_a_missing_required_setting_is_refused(tmp_path, capsys, name):
     assert f"settings.env: {name} is missing" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["NEXTAUTH_SECRET", "GRAFANA_ADMIN_PASSWORD", "REDIS_HOST"])
+@pytest.mark.parametrize("name", ["NEXTAUTH_SECRET", "GRAFANA_ADMIN_PASSWORD", "NEXTAUTH_URL"])
 def test_a_missing_or_empty_env_name_is_refused(tmp_path, capsys, name):
     env = re.sub(rf"^{name}=.*$", f"{name}=", ENV, flags=re.M)
     assert checkset.main(run(tmp_path, env=env)) == 1
@@ -183,3 +180,17 @@ def test_loki_reads_its_retention_from_the_setting():
     block = COMPOSE[COMPOSE.index("\n  loki:"):COMPOSE.index("\n  grafana:")]
     assert "-config.expand-env=true" in block and "LOKI_RETENTION_DAYS: ${LOKI_RETENTION_DAYS:-30}" in block
     assert "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_DAYS:-30}d" in COMPOSE
+
+
+@pytest.mark.parametrize("name", ["DATABASE_URL", "CLICKHOUSE_URL", "CLICKHOUSE_MIGRATION_URL", "LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT"])
+def test_an_address_the_compose_file_builds_is_refused_in_the_env(tmp_path, capsys, name):
+    assert checkset.main(run(tmp_path, env=ENV + f"{name}=x\n")) == 1
+    assert f".env: {name} is now built from" in capsys.readouterr().err
+
+
+def test_outside_data_services_are_settings(tmp_path, capsys):
+    outside = ("POSTGRES_HOST=pg.internal.example\nPOSTGRES_PORT=6432\nCLICKHOUSE_HOST=10.1.2.3\n"
+               "REDIS_HOST=redis.example\nS3_ENDPOINT=https://s3.eu-west-1.amazonaws.com\n")
+    assert checkset.main(run(tmp_path, settings=SETTINGS + outside)) == 0
+    out = capsys.readouterr().out
+    assert "POSTGRES_PORT=6432" in out and "CLICKHOUSE_HTTP_PORT=8123" in out and "REDIS_PORT=6379" in out

@@ -75,7 +75,8 @@ services:
       minio:
         condition: service_healthy
     # No shell in this image: call mc directly, the alias given as MC_HOST_local (so the keys must be
-    # URL-safe). "mb -p" is a no-op when the bucket exists.
+    # URL-safe). "mb -p" is a no-op when the bucket exists. The bundled MinIO's only: an outside S3 (S3_ENDPOINT)
+    # brings its own bucket.
     entrypoint: ["mc"]
     command: ["mb", "-p", "local/${LANGFUSE_S3_EVENT_UPLOAD_BUCKET}"]
     environment:
@@ -91,8 +92,14 @@ services:
       minio:       { condition: service_healthy }
     env_file: [../.env]
     environment:
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
+      # Addresses: settings (ci/settings.schema), the bundled services by default. Built here, so the .env holds
+      # only the credentials.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}
+      CLICKHOUSE_URL: http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_MIGRATION_URL: clickhouse://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_NATIVE_PORT:-9000}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
 
   langfuse-web:
     image: langfuse/langfuse:3.178.0
@@ -106,8 +113,14 @@ services:
       - "3000:3000"
     env_file: [../.env]
     environment:
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
+      # Addresses: settings (ci/settings.schema), the bundled services by default. Built here, so the .env holds
+      # only the credentials.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}
+      CLICKHOUSE_URL: http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_MIGRATION_URL: clickhouse://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_NATIVE_PORT:-9000}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
 
   otel-collector:
     # Pinned: routing config is validated against this version (docs/MULTI-PROJECT.md §6).
@@ -157,7 +170,7 @@ services:
       - path: ../otel/langfuse-projects.env
         required: false
     environment:
-      FEEDBACK_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/feedback
+      FEEDBACK_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/feedback
       LANGFUSE_OTEL_AUTH: ${LANGFUSE_OTEL_AUTH}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_SERVICE_NAME: feedback-api
@@ -270,7 +283,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}?sslmode=disable"
 
 volumes:
   postgres_data:

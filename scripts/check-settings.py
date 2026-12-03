@@ -16,8 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-FILES = {"settings", "env", "projects"}
-KINDS = {"path", "count", "name", "bind", "url", "text", "secret"}
+FILES = {"settings", "env", "projects", "built"}
+KINDS = {"path", "count", "name", "host", "bind", "url", "text", "secret"}
 
 
 class Entry:
@@ -80,6 +80,9 @@ def kind_error(kind: str, value: str) -> str | None:
     elif kind == "name":
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", value):
             return "lower case letters, digits, '-' and '_'"
+    elif kind == "host":
+        if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?", value):
+            return "a host name or address"
     elif kind == "bind":
         if not re.fullmatch(r"(([0-9.]+|\[[0-9a-fA-F:]+\]):)?[0-9]{1,5}", value) or not 0 < int(value.rsplit(":", 1)[-1]) < 65536:
             return "a port, or an address and a port (127.0.0.1:8030)"
@@ -101,6 +104,8 @@ def check(schema: list[Entry], settings: dict[str, str], env: dict[str, str], pr
         if e is None:
             if name not in override_names:
                 errors.append(f"settings.env: {name} isn't a setting (ci/settings.schema), and compose.override.yml doesn't use it")
+        elif e.file == "built":
+            errors.append(f"settings.env: {name} is built by the compose file: set its parts instead ({e.what})")
         elif e.file != "settings":
             errors.append(f"settings.env: {name} belongs in the {'.env' if e.file == 'env' else 'projects env file'}, "
                           "not in settings.env, which is kept in git")
@@ -109,7 +114,10 @@ def check(schema: list[Entry], settings: dict[str, str], env: dict[str, str], pr
         if e is None:
             notes.append(name)
         elif e.file == "settings":
-            errors.append(f".env: {name} is a setting: put it in settings.env")
+            default = f", or leave it out for the default ({e.default})" if e.default else ""
+            errors.append(f".env: {name} is a setting: put it in settings.env{default}")
+        elif e.file == "built":
+            errors.append(f".env: {name} is now {e.what}; remove it from the .env")
         elif e.file == "projects":
             errors.append(f".env: {name} belongs in the projects env file: the services read it only from there")
     for name in projects:
@@ -119,7 +127,7 @@ def check(schema: list[Entry], settings: dict[str, str], env: dict[str, str], pr
 
     resolved = {}
     for e in schema:
-        if e.prefix:
+        if e.prefix or e.file == "built":
             continue
         where = settings if e.file == "settings" else env
         value = where.get(e.name, "")
