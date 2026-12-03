@@ -7,7 +7,9 @@
 #
 # file      settings   <folder>/settings.env: in git, never a secret
 #           env        the .env (ENV_FILE), from the credential store: secrets, and LangFuse's own settings
-#           projects   the other projects' credentials (PROJECTS_ENV_FILE), or the .env; a name ending in * is a prefix
+#           projects   the projects env file (PROJECTS_ENV_FILE): the other projects' LangFuse keys and every
+#                      project's feedback key; a name ending in * is a prefix. The Collector and feedback-api read
+#                      these names from that file only, so one in the .env is refused
 # need      required | optional
 # default   what applies when it's left out; "-" for nothing. Must match the compose file's ${NAME:-default}
 # kind      path      an absolute path on the Docker host, at least two folders deep, no spaces
@@ -61,5 +63,6 @@ LANGFUSE_INIT_PROJECT_NAME                   env       optional  -              
 LANGFUSE_INIT_USER_EMAIL                     env       optional  -                       text    first install only: the first user's email
 LANGFUSE_INIT_USER_NAME                      env       optional  -                       text    first install only: the first user's name
 
-LANGFUSE_OTEL_AUTH*                          projects  optional  -                       secret  a project's LangFuse key pair, base64 "public:secret"; the deploy requires those its projects.yaml names
+LANGFUSE_OTEL_AUTH                           env       optional  -                       secret  the default project's LangFuse key pair, base64 "public:secret"; the deploy requires it if projects.yaml names it
+LANGFUSE_OTEL_AUTH_*                         projects  optional  -                       secret  another project's LangFuse key pair; the deploy requires those its projects.yaml names
 FEEDBACK_KEY_*                               projects  optional  -                       secret  a project's feedback-api key(s); without one, feedback-api refuses that project

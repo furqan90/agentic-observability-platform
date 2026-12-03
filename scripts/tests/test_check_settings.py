@@ -37,7 +37,6 @@ LANGFUSE_S3_EVENT_UPLOAD_BUCKET=langfuse
 LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT=http://minio:9000
 LANGFUSE_S3_EVENT_UPLOAD_REGION=auto
 LANGFUSE_OTEL_AUTH=x
-FEEDBACK_KEY_AGENTS=x
 """
 
 
@@ -108,8 +107,14 @@ def test_other_env_names_go_to_langfuse_and_are_only_listed(tmp_path, capsys):
     assert "LANGFUSE_LOG_LEVEL" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("name", ["FEEDBACK_KEY_AGENTS", "LANGFUSE_OTEL_AUTH_OTHER"])
+def test_a_project_credential_in_the_env_is_refused(tmp_path, capsys, name):
+    assert checkset.main(run(tmp_path, env=ENV + f"{name}=x\n")) == 1
+    assert f".env: {name} belongs in the projects env file" in capsys.readouterr().err
+
+
 def test_the_projects_file_holds_only_project_credentials(tmp_path, capsys):
-    good = "LANGFUSE_OTEL_AUTH_OTHER=x\nFEEDBACK_KEY_OTHER=x\n"
+    good = "LANGFUSE_OTEL_AUTH_OTHER=x\nFEEDBACK_KEY_AGENTS=x\n"
     assert checkset.main(run(tmp_path, projects=good)) == 0
     assert checkset.main(run(tmp_path, projects=good + "GRAFANA_ADMIN_PASSWORD=x\n")) == 1
     assert "GRAFANA_ADMIN_PASSWORD isn't a project's credential" in capsys.readouterr().err

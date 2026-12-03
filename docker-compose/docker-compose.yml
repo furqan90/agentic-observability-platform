@@ -152,14 +152,13 @@ services:
       - ../otel/projects.yaml:/etc/feedback/projects.yaml:ro
     ports:
       - "${FEEDBACK_BIND:-127.0.0.1:8030}:8000"   # this machine only; its containers use host.docker.internal:8030
-    # The non-default projects' LangFuse credentials and feedback keys.
+    # The non-default projects' LangFuse credentials, and every project's feedback key (FEEDBACK_KEY_<SLUG>).
     env_file:
       - path: ../otel/langfuse-projects.env
         required: false
     environment:
       FEEDBACK_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/feedback
       LANGFUSE_OTEL_AUTH: ${LANGFUSE_OTEL_AUTH}
-      FEEDBACK_KEY_AGENTS: ${FEEDBACK_KEY_AGENTS:-}      # the default project's key(s)
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_SERVICE_NAME: feedback-api
       DEPLOY_ENV: ${DEPLOY_ENV:-local}

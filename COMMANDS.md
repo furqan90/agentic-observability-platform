@@ -116,7 +116,7 @@ docker compose -f docker-compose/docker-compose.yml --env-file .env up -d
 
 | Service            | URL                              | Notes                              |
 |--------------------|----------------------------------|------------------------------------|
-| LangFuse UI        | http://localhost:3000            | Default login: furqan@example.com / local |
+| LangFuse UI        | http://localhost:3000            | Default login: admin@example.com / local |
 | Grafana            | http://localhost:3001            | admin / $GRAFANA_ADMIN_PASSWORD                  |
 | Prometheus         | http://localhost:9090            | Metrics store + targets view       |
 | OTLP gRPC          | localhost:4317                   | Agents send spans here             |

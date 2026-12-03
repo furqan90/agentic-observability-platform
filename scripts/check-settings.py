@@ -110,6 +110,8 @@ def check(schema: list[Entry], settings: dict[str, str], env: dict[str, str], pr
             notes.append(name)
         elif e.file == "settings":
             errors.append(f".env: {name} is a setting: put it in settings.env")
+        elif e.file == "projects":
+            errors.append(f".env: {name} belongs in the projects env file: the services read it only from there")
     for name in projects:
         e = entry(name)
         if e is None or e.file != "projects":

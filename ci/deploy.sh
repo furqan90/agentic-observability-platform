@@ -16,7 +16,7 @@
 # ci/settings.schema lists every name these files may hold: its file, whether it's required, its default.
 #
 # Nothing running is touched before "Backup", and nothing is replaced before "Copy".
-# ci/vm-deploy.sh is the pilot VM's own script until the VM moves to this one.
+# ci/vm-deploy.sh is the older single-VM script, until that VM moves to this one.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows would rewrite the Docker host's paths
 

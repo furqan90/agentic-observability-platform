@@ -15,7 +15,7 @@ Your application keeps its own buttons and its own `/feedback` route. Nothing el
 1. **Register the project.** In `otel/projects.yaml`, give it a `feedback:` block. Empty means the default kinds:
    `user_feedback` (true/false, with five reasons) and `rating` (1–5).
 2. **Give it a key:** `openssl rand -hex 32`, set as `FEEDBACK_KEY_<SLUG>` where the service runs
-   (`otel/langfuse-projects.env`; for the default project `FEEDBACK_KEY_AGENTS` in `.env`). Two keys, separated by a
+   (`otel/langfuse-projects.env`, the default project's too). Two keys, separated by a
    comma, work at once while you rotate one.
 3. **Restart the service:** `docker compose up -d --build feedback-api`.
 4. **On the application's server,** set `FEEDBACK_API_URL` and `FEEDBACK_KEY`, then:

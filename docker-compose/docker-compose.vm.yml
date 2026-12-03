@@ -1,4 +1,4 @@
-# Pilot VM overlay (docs/PLAN_vm_observability.md). Layered on docker-compose.yml, run on the VM itself:
+# Single-VM overlay (docs/PLAN_vm_observability.md). Layered on docker-compose.yml, run on the VM itself:
 #
 #   cd /opt/observability
 #   C="docker compose -p obs -f docker-compose/docker-compose.yml -f docker-compose/docker-compose.vm.yml --env-file .env --profile linux"
@@ -9,20 +9,20 @@
 # (exit 1 even when it exited 0; Compose v5.7.0, checked 2026-11-25).
 #
 # What it changes for the VM:
-#   - memory caps, so the stack can't starve the pilot (api, agent, postgres) on the same 12 GB VM;
+#   - memory caps, so the stack can't starve the applications on the same 12 GB VM;
 #   - the Linux exporters (profile "linux") instead of the Docker Desktop cadvisor;
-#   - only LangFuse (3000) and Grafana (3001) published; the host forwards them from 172.20.0.46;
-#   - the Collector and LangFuse join the external network "telemetry", which the pilot's agent also joins,
-#     so the agent sends to http://otel-collector:4318 with no published Collector port
+#   - only LangFuse (3000) and Grafana (3001) published, for the host to forward;
+#   - the Collector and LangFuse join the external network "telemetry", which the applications also join,
+#     so an application sends to http://otel-collector:4318 with no published Collector port
 #     (on Linux a container can't reach a port published on the VM's 127.0.0.1 through host-gateway);
 #   - every image pinned (O7): the versions this PC ran on 2026-11-25.
 #
 # The repo's layout is kept under /opt/observability, so the base file's relative bind mounts
 # (../otel, ../clickhouse, ../prometheus, ../grafana, ../.env) resolve unchanged.
 #
-# Variables (from --env-file, defaults are the VM's):
-#   LANGFUSE_PUBLIC_URL  the URL people open LangFuse at (NEXTAUTH_URL)   default http://172.20.0.46:3000
-#   GRAFANA_PUBLIC_URL   Grafana's root URL                                default http://172.20.0.46:3001
+# Variables (from --env-file):
+#   LANGFUSE_PUBLIC_URL  the URL people open LangFuse at (NEXTAUTH_URL)   required
+#   GRAFANA_PUBLIC_URL   Grafana's root URL                                required
 #   LANGFUSE_PORT / GRAFANA_PORT   published ports                         default 3000 / 3001
 #   TELEMETRY_NETWORK    the shared external network                       default telemetry
 
@@ -71,7 +71,7 @@ services:
     ports: !override
       - "${LANGFUSE_PORT:-3000}:3000"
     environment:
-      NEXTAUTH_URL: ${LANGFUSE_PUBLIC_URL:-http://172.20.0.46:3000}
+      NEXTAUTH_URL: ${LANGFUSE_PUBLIC_URL:?the URL people open LangFuse at}
       # Next.js binds to $HOSTNAME, which Docker sets to the container id: that resolves to one network
       # only, so the agent on "telemetry" got no answer (checked 2026-11-25). Bind every interface.
       HOSTNAME: "0.0.0.0"
@@ -111,7 +111,7 @@ services:
     ports: !override
       - "${GRAFANA_PORT:-3001}:3000"
     environment:
-      GF_SERVER_ROOT_URL: ${GRAFANA_PUBLIC_URL:-http://172.20.0.46:3001}
+      GF_SERVER_ROOT_URL: ${GRAFANA_PUBLIC_URL:?the URL people open Grafana at}
 
   node-exporter:
     image: prom/node-exporter:v1.9.1
