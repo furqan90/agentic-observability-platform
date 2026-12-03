@@ -139,6 +139,7 @@ def test_queue_full_is_counted():
             def export(self, batch):
                 gate.wait(10); return LogRecordExportResult.SUCCESS
             def shutdown(self): gate.set()
+            def force_flush(self, timeout_millis=30000): return True   # abstract from OTel 1.45
         logs.init_logging(exporter=Stuck())
         for i in range(2048 + 600):
             logging.getLogger("svc").warning("burst %d", i)

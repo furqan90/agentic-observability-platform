@@ -102,6 +102,44 @@ def test_an_untrusted_incoming_traceparent_is_ignored():
     assert [x.trace_id for x in records if x.getMessage() == "item.read"] == ["-"]
 
 
+def test_an_untrusted_caller_cant_reach_the_app_through_an_outer_layer():
+    """An outer layer that restored the browser's trace (FastAPI 0.165+'s own telemetry does, before any
+    middleware): the app still sees no trace headers and no parent span, so its spans start their own trace."""
+    from opentelemetry import context, propagate, trace
+    seen = {}
+    app = FastAPI()
+    install_middleware(app, trust_incoming_traceparent=False)
+
+    @app.get("/look")
+    def look(request: Request):
+        seen["headers"] = {k for k in request.headers if k in ("traceparent", "tracestate", "baggage")}
+        seen["parent_valid"] = trace.get_current_span().get_span_context().is_valid
+        return {}
+
+    async def outer(scope, receive, send):                       # what FastAPI's telemetry does first
+        carrier = {k.decode(): v.decode() for k, v in scope.get("headers") or []}
+        token = context.attach(propagate.extract(carrier))
+        try:
+            assert trace.get_current_span().get_span_context().is_valid
+            await app(scope, receive, send)
+        finally:
+            context.detach(token)
+
+    r = TestClient(outer).get("/look", headers={"traceparent": TP, "tracestate": "v=1", "baggage": "user=x"})
+    assert r.status_code == 200 and "traceparent" not in r.headers
+    assert seen == {"headers": set(), "parent_valid": False}
+
+
+def test_fastapis_own_telemetry_is_switched_off():
+    app = FastAPI()
+    if not isinstance(getattr(app, "_telemetry", None), dict):
+        pytest.skip("this FastAPI has no telemetry of its own (before 0.165)")
+    install_middleware(app)
+    assert {k: app._telemetry[k] for k in ("tracing", "operation_spans", "metrics", "logs")} == dict.fromkeys(
+        ("tracing", "operation_spans", "metrics", "logs"), False)
+    assert not app._native_telemetry.enabled()
+
+
 def test_a_trusted_incoming_traceparent_is_restored_returned_and_carried():
     client = TestClient(make_app(trust=True))
     with capture_logs() as records:

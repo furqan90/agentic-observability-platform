@@ -84,6 +84,11 @@ with trace_attributes(user_id=browser_id, session_id=thread_id):   # opaque ids 
 - **Requests** (`app=`): one `http.request` line each (route template, never the path or query; status; ms;
   sizes), in the request's trace; a crash logged with its traceback, in the trace. The trace the handler chose
   (`@trace_agent`, `trace_context`) comes back as the `traceparent` response header, with no route code.
+- **Callers you don't trust** (the default): their `traceparent`, `tracestate` and `baggage` are removed from
+  the request, and the app runs with no parent span, so a browser can't choose or join a trace (SDK 0.7.0).
+- **FastAPI 0.165+** traces, measures and logs requests itself, starting each request's span from the incoming
+  `traceparent`; `setup(app=)` switches that off (SDK 0.7.0). Older SDKs on newer FastAPI let a browser choose
+  the turn's trace.
 - **Uvicorn:** its server log (start-up, failures) goes through the handlers; its access log is off (it prints
   query strings).
 - `annotate(**metadata)` adds metadata to the current trace step, best-effort.
