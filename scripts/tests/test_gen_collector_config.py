@@ -44,6 +44,14 @@ def test_committed_config_is_up_to_date():
     assert gencfg.main(["--check"]) == 0
 
 
+def test_every_projects_traces_wait_on_disk_while_langfuse_is_down():
+    cfg = _render(MULTI)
+    for name, exp in cfg["exporters"].items():
+        if name.startswith("otlp_http/"):                    # LangFuse's and Loki's
+            assert exp["sending_queue"]["storage"] == "file_storage/queue" in cfg["service"]["extensions"], name
+            assert exp["retry_on_failure"]["max_elapsed_time"] == "30m", name
+
+
 def test_every_project_gets_exporter_route_and_pipeline():
     cfg = _render(MULTI)
     routing = cfg["connectors"]["routing/langfuse_projects"]

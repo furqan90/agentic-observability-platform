@@ -120,7 +120,7 @@ services:
         condition: service_completed_successfully
     volumes:
       - ../otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml
-      # The logs exporter's persistent queue (file_storage/queue): survives restarts and Loki outages.
+      # The exporters' persistent queues (file_storage/queue): survive restarts, and Loki and LangFuse outages.
       - otel_queue:/var/lib/otelcol/queue
     # Per-project Langfuse OTLP auth (LANGFUSE_OTEL_AUTH_<SLUG>) for every
     # non-default project in otel/projects.yaml. Optional: absent = default only.

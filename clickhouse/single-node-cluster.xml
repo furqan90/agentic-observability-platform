@@ -47,6 +47,16 @@
         </default>
     </remote_servers>
 
+    <!-- Its own state for Prometheus (this network only). ReadonlyReplica above 0: it lost its Keeper and LangFuse can't
+         store traces, though LangFuse's health says OK (seen 2026-12-03 after the machine slept). Cure: restart it. -->
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>9363</port>
+        <metrics>true</metrics>
+        <events>false</events>
+        <asynchronous_metrics>false</asynchronous_metrics>
+    </prometheus>
+
     <!-- Macros used by ReplicatedMergeTree paths -->
     <macros>
         <shard>01</shard>
