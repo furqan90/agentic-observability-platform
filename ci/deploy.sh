@@ -72,6 +72,19 @@ BACKUP_KEEP=$(setting BACKUP_KEEP); OBS_PROFILE=$(setting OBS_PROFILE)
 NET=${OBS_PROJECT}_default
 echo "ok: project $OBS_PROJECT in $OBS_DIR"
 
+# OBS_PROJECT names the volumes. A stack that changes it would start empty next to the old one, which still holds
+# the ports, and "up" would fail half way, with the empty volumes made. A rename copies the volumes first.
+step "The stack in $OBS_DIR"
+others=$(docker ps --filter "label=com.docker.compose.project.working_dir=$OBS_DIR/docker-compose" \
+    --format '{{.Label "com.docker.compose.project"}}' | sort -u | { grep -vxF "$OBS_PROJECT" || true; })
+[ -z "$others" ] || die "project '$(echo $others)' runs from $OBS_DIR, and OBS_PROJECT is '$OBS_PROJECT'. To rename it, stop it and copy its volumes to ${OBS_PROJECT}_* first"
+# The parent is mounted: mounting a folder that doesn't exist yet would make it, and the checks change nothing.
+deployed=$(docker run --rm -v "$(dirname "$OBS_DIR"):/p:ro" "$ALPINE" sh -c "tail -1 '/p/$(basename "$OBS_DIR")/.deployed' 2>/dev/null || true")
+if [ -n "$deployed" ] && ! docker volume inspect "${OBS_PROJECT}_postgres_data" >/dev/null 2>&1; then
+    die "$OBS_DIR was deployed before ($deployed), but project '$OBS_PROJECT' has no volumes: it would start empty. Copy the old project's volumes to ${OBS_PROJECT}_* first; for a deliberate fresh start, delete $OBS_DIR/.deployed"
+fi
+if [ -n "$deployed" ]; then echo "ok: last deployed $deployed; ${OBS_PROJECT}'s volumes are there"; else echo "ok: first install"; fi
+
 step "Bundle"
 BUNDLE="docker-compose otel clickhouse prometheus grafana loki scripts sdk services"
 mkdir "$STAGE/b"
