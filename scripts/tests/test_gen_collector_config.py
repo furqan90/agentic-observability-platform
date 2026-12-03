@@ -180,3 +180,79 @@ def test_a_feedback_block_is_checked_and_leaves_the_collector_config_alone():
     assert with_feedback != MULTI and _render(with_feedback) == _render(MULTI)
     with pytest.raises(gencfg.RegistryError, match="type must be one of"):
         gencfg.load_registry(MULTI.replace("  team-a:\n", "  team-a:\n    feedback: {kinds: {a: {type: text}}}\n"))
+
+
+# ── A deployment's extra redaction rules (redaction.extra.json) ─────────────────────────────────────────────────
+
+EXTRA = {
+    "patterns": [{
+        "name": "employee_number",
+        "regex": r"\bEMP-[0-9]{6}\b",
+        "replacement": "EMP-<redacted>",
+        "must_change": [["by EMP-123456 today", "by EMP-<redacted> today"]],
+        "must_keep": ["EMP-12", "TEMP-123456"],
+    }],
+    "sensitive_keys": ["employee_id"],
+}
+
+
+def _extra(**changes):
+    import copy
+    e = copy.deepcopy(EXTRA)
+    e["patterns"][0].update(changes)
+    return e
+
+
+def test_extra_rules_run_after_every_platform_rule():
+    merged = gencfg.merge_redaction(gencfg.load_redaction_rules(), EXTRA)
+    text = gencfg.render(gencfg.load_registry(MULTI), TEMPLATE, redaction=merged)
+    names = [r["name"] for r in merged["patterns"]]
+    assert names[-1] == "employee_number" and len(names) == len(gencfg.load_redaction_rules()["patterns"]) + 1
+    positions = [text.index(f"# {n}\n") for n in names]
+    assert positions == sorted(positions)
+
+
+def test_extra_sensitive_keys_are_dropped_besides_the_platforms():
+    import re
+    merged = gencfg.merge_redaction(gencfg.load_redaction_rules(), EXTRA)
+    keys = re.compile(merged["sensitive_keys"]["regex"])
+    assert all(keys.search(k) for k in ["employee_id", "EMPLOYEE_ID", "password", "api_key"])
+    assert not any(keys.search(k) for k in ["tokens", "employee_ids", "my_employee_id"])
+    text = gencfg.render(gencfg.load_registry(MULTI), TEMPLATE, redaction=merged)
+    st = yaml.safe_load(text)["processors"]["transform/log_redaction"]["log_statements"][0]["statements"]
+    assert st[-1].startswith("delete_matching_keys(attributes, ") and "employee_id" in st[-1]
+
+
+@pytest.mark.parametrize("extra, msg", [
+    ({**EXTRA, "remove": ["email"]}, "only 'patterns' and 'sensitive_keys'"),
+    ({"patterns": [], "sensitive_keys": []}, "one has entries"),
+    (_extra(name="email"), "taken"),
+    (_extra(regex="(?<=id )[0-9]+"), "lookaround"),
+    (_extra(regex=r"(a)\1"), "backreferences"),
+    (_extra(regex="(unclosed"), "employee_number"),
+    (_extra(must_change=[]), "must_change"),
+    (_extra(must_change=[["by EMP-123456", "by EMP-123456"]]), "becomes"),
+    (_extra(must_keep=["EMP-654321"]), "must stay"),
+    ({"sensitive_keys": ["employee id"]}, "exact name"),
+])
+def test_a_wrong_extra_rule_is_refused(extra, msg):
+    with pytest.raises(gencfg.RegistryError, match=msg):
+        gencfg.merge_redaction(gencfg.load_redaction_rules(), extra)
+
+
+def test_an_extra_rule_is_checked_with_the_platforms_rules_in_place():
+    # The platform's email rule runs first, so an extra rule can't expect to see the address.
+    with pytest.raises(gencfg.RegistryError, match="becomes"):
+        gencfg.merge_redaction(gencfg.load_redaction_rules(), _extra(
+            regex=r"[a-z]+@corp\.example", replacement="<staff>",
+            must_change=[["from ann@corp.example", "from <staff>"]], must_keep=[]))
+
+
+def test_generate_takes_the_extra_file_when_there_is_one(tmp_path, monkeypatch):
+    import json
+    f = tmp_path / "redaction.extra.json"
+    f.write_text(json.dumps(EXTRA), encoding="utf-8")
+    monkeypatch.setattr(gencfg, "EXTRA_REDACTION", f)
+    assert "# employee_number\n" in gencfg.generate()[1]
+    monkeypatch.setattr(gencfg, "EXTRA_REDACTION", tmp_path / "none.json")
+    assert "# employee_number\n" not in gencfg.generate()[1]

@@ -8,6 +8,7 @@
 #   projects.yaml          required: the projects (replaces otel/projects.yaml)
 #   compose.override.yml   optional: a last Compose file on top
 #   dashboards/*.json      optional: extra Grafana dashboards
+#   redaction.extra.json   optional: log redaction rules after the platform's (scripts/gen-collector-config.py)
 # ENV_FILE                 required: the stack's .env (.env.example)
 # PROJECTS_ENV_FILE        the other projects' credentials (otel/langfuse-projects.env); needed if there are any
 # DOCKER_HOST              optional: another machine's Docker. Default: this one
@@ -31,7 +32,6 @@ die() { echo "STOPPED: $*" >&2; exit 1; }
 : "${ENV_FILE:?ENV_FILE is not set: the .env of the stack}"
 for f in "$IMPL_DIR/settings.env" "$IMPL_DIR/projects.yaml" "$ENV_FILE"; do [ -f "$f" ] || die "$f not found"; done
 [ -z "${PROJECTS_ENV_FILE:-}" ] || [ -f "$PROJECTS_ENV_FILE" ] || die "PROJECTS_ENV_FILE not found"
-[ ! -e "$IMPL_DIR/redaction.extra.json" ] || die "redaction.extra.json isn't supported yet; its rules would be ignored"
 
 # A name's value in a file: the last one wins, as in Compose. Quotes and a Windows line ending are dropped.
 from() { { grep "^$2=" "$1" || true; } | tail -1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/"; }
@@ -93,6 +93,8 @@ tar -cf - docker-compose otel/otel-collector-config.tmpl.yaml clickhouse prometh
           sdk/python/agentic_observability_sdk services .dockerignore | tar -xf - -C "$STAGE/b"
 find "$STAGE/b" -name __pycache__ -type d -prune -exec rm -rf {} +
 cp "$IMPL_DIR/projects.yaml" "$STAGE/b/otel/projects.yaml"
+# Checked with the projects below: the generator refuses a rule that removes, clashes or fails its own examples.
+[ ! -f "$IMPL_DIR/redaction.extra.json" ] || cp "$IMPL_DIR/redaction.extra.json" "$STAGE/b/otel/redaction.extra.json"
 FILES="-f docker-compose/docker-compose.yml"
 if [ -f "$IMPL_DIR/compose.override.yml" ]; then
     cp "$IMPL_DIR/compose.override.yml" "$STAGE/b/docker-compose/implementation.yml"
@@ -110,7 +112,8 @@ tar -C "$STAGE/b" -cf - otel scripts sdk services | docker run --rm -i "$PYTHON"
     mkdir /w && tar -xf - -C /w && cd /w \
     && pip install -q --root-user-action=ignore --disable-pip-version-check pyyaml >&2 \
     && python scripts/gen-collector-config.py >&2 && python scripts/gen-collector-config.py --list-env > otel/needed.txt \
-    && tar -cf - otel/otel-collector-config.yaml otel/needed.txt' > "$STAGE/gen.tar"
+    && tar -cf - otel/otel-collector-config.yaml otel/needed.txt' > "$STAGE/gen.tar" \
+    || die "the Collector config can't be made from projects.yaml and redaction.extra.json (above)"
 tar -xf "$STAGE/gen.tar" -C "$STAGE/b"
 auths=$(awk '{print $1}' "$STAGE/b/otel/needed.txt"); rm "$STAGE/b/otel/needed.txt"
 [ -n "$auths" ] || die "the registry lists no credentials"
