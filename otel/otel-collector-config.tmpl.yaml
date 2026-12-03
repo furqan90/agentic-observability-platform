@@ -21,8 +21,8 @@
 #   duration_milliseconds  →  traces_span_metrics_duration_milliseconds
 @@GENERATED_NOTICE@@
 extensions:
-  # Persistent export queue for logs: a Loki restart or outage holds records here (a named volume, made
-  # writable for the Collector's user 10001 by otel-queue-init) and resends them.
+  # Persistent export queues for logs and traces: a Loki or LangFuse restart or outage holds records here (a named
+  # volume, made writable for the Collector's user 10001 by otel-queue-init) and resends them.
   file_storage/queue:
     directory: /var/lib/otelcol/queue
     timeout: 1s
@@ -99,6 +99,7 @@ exporters:
   # Traces → LangFuse via its native OTLP endpoint, one exporter per project.
   # Each Authorization header is base64("public_key:secret_key") of that project.
   # "otlphttp" alias deprecated in v0.153.0+; use "otlp_http"
+  # Queue on disk, retried for 30 min, as for logs below.
 @@LANGFUSE_EXPORTERS@@
 
   # Metrics → Prometheus scrape endpoint on :8889

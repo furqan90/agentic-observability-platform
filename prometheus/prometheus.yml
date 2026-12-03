@@ -41,6 +41,10 @@ scrape_configs:
     static_configs:
       - targets: ["postgres-exporter:9187"]
 
+  - job_name: "clickhouse"      # LangFuse's trace database (clickhouse/single-node-cluster.xml)
+    static_configs:
+      - targets: ["clickhouse:9363"]
+
   - job_name: "prometheus"
     static_configs:
       - targets: ["localhost:9090"]

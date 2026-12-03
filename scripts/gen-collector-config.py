@@ -165,6 +165,17 @@ def render(registry: dict, template: str, redaction: "dict | None" = None) -> st
             f"    endpoint: {p['endpoint']}",
             "    headers:",
             f"      Authorization: \"Basic ${{env:{p['auth_env']}}}\"",
+            # A LangFuse restart or outage: the batches wait on disk, also across a Collector restart. Without this
+            # the Collector keeps them in memory and drops them after 5 minutes.
+            "    sending_queue:",
+            "      enabled: true",
+            "      storage: file_storage/queue",
+            "      queue_size: 1000",
+            "    retry_on_failure:",
+            "      enabled: true",
+            "      initial_interval: 5s",
+            "      max_interval: 30s",
+            "      max_elapsed_time: 30m",
         ]
 
     pipelines: list[str] = []
