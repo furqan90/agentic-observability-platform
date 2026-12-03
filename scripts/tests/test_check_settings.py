@@ -170,3 +170,11 @@ def test_deploy_masks_every_secret_and_keeps_the_settings(tmp_path, awk):
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
     assert out.splitlines() == ["POSTGRES_PASSWORD=x", "REDIS_HOST=redis", "EMPTY=", "QUOTED_EMPTY=",
                                 "LANGFUSE_LOG_LEVEL=x", "LANGFUSE_OTEL_AUTH_X=x"]
+
+
+def test_loki_reads_its_retention_from_the_setting():
+    loki = (ROOT / "loki" / "loki-config.yaml").read_text(encoding="utf-8")
+    assert re.search(r"^\s*retention_period: \$\{LOKI_RETENTION_DAYS:-30\}d", loki, flags=re.M)
+    block = COMPOSE[COMPOSE.index("\n  loki:"):COMPOSE.index("\n  grafana:")]
+    assert "-config.expand-env=true" in block and "LOKI_RETENTION_DAYS: ${LOKI_RETENTION_DAYS:-30}" in block
+    assert "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_DAYS:-30}d" in COMPOSE
