@@ -33,3 +33,6 @@ data/
 nginx/certs/*.pem
 nginx/certs/*.key
 nginx/certs/*.crt
+
+# ── A deployment's own files (ci/deploy.sh brings them from its folder) ──
+otel/redaction.extra.json

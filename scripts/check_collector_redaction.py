@@ -9,6 +9,9 @@ then here), and checks attributes named like a secret are dropped.
 
     python scripts/check_collector_redaction.py          # needs Docker; exits 1 on any difference
 
+With otel/redaction.extra.json (a deployment's own rules, after the platform's), the expected text is every rule
+run in Python's re, and the extra rules' examples are sent too.
+
 The two enforcement points share one rule file; this is what proves they also share one behaviour (Python's
 re and the Collector's RE2 differ in places, and three layers of escaping sit between the file and RE2).
 """
@@ -31,6 +34,23 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "sdk" / "python"))
 from agentic_observability_sdk.redaction import redact_text, rules  # noqa: E402
 
+import importlib.util  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("gencfg", ROOT / "scripts" / "gen-collector-config.py")
+gencfg = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gencfg)
+EXTRA = gencfg.EXTRA_REDACTION
+
+
+def all_rules() -> dict:
+    if EXTRA.exists():
+        return gencfg.merge_redaction(rules(), json.loads(EXTRA.read_text(encoding="utf-8")))
+    return rules()
+
+
+def expected_text(text: str) -> str:
+    return gencfg.redact(all_rules(), text) if EXTRA.exists() else redact_text(text)
+
 IMAGE = "otel/opentelemetry-collector-contrib:0.153.0"     # as docker-compose/docker-compose.yml
 PORT = int(os.environ.get("REDACTION_CHECK_PORT", "14318"))
 NAME = "aos-redaction-check"
@@ -48,15 +68,15 @@ def collector_config() -> dict:
 
 
 def cases() -> list[dict]:
-    data = rules()
+    data = all_rules()
     texts = []
     for rule in data["patterns"]:
         texts += [before for before, _ in rule["must_change"]] + list(rule["must_keep"])
     out = []
     for i, text in enumerate(dict.fromkeys(texts)):
-        expected = redact_text(text)
+        expected = expected_text(text)
         out.append({"id": f"c{i}", "text": text, "expected": expected})
-        out.append({"id": f"c{i}-again", "text": expected, "expected": redact_text(expected)})
+        out.append({"id": f"c{i}-again", "text": expected, "expected": expected_text(expected)})
     return out
 
 
@@ -81,7 +101,7 @@ def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 
 def main() -> int:
-    data = rules()
+    data = all_rules()
     keys = list(data["sensitive_keys"]["must_match"]) + list(data["sensitive_keys"]["must_not_match"])
     items = cases()
     work = Path(tempfile.mkdtemp(prefix="aos-redaction-"))
@@ -151,7 +171,8 @@ def main() -> int:
         if "error" in tail.lower():
             print("Collector log tail:\n" + tail)
         return 1
-    print(f"OK: the Collector and the SDK agree on all {checked} cases (body and attribute each), "
+    extra = " (with otel/redaction.extra.json)" if EXTRA.exists() else ""
+    print(f"OK: the Collector and the SDK agree on all {checked} cases{extra} (body and attribute each), "
           f"and on {len(keys)} attribute names")
     return 0
 
