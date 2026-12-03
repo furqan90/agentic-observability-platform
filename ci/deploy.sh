@@ -127,9 +127,22 @@ check_auths() {
     done
     return $bad
 }
+# GRAFANA_ADMIN_PASSWORD also counts only on a first install, so the running Grafana may have another one.
+# Only a refusal (401) stops the deploy: a Grafana that is broken may be what it is meant to repair.
+check_grafana() {
+    local code
+    code=$(GRAFANA_PASSWORD=$(secret GRAFANA_ADMIN_PASSWORD) docker run --rm --network "$NET" -e GRAFANA_PASSWORD --entrypoint sh "$CURL" -c \
+        'curl -s -m 10 -o /dev/null -w "%{http_code}" -u "admin:$GRAFANA_PASSWORD" http://grafana:3000/api/org' || true)
+    echo "GRAFANA_ADMIN_PASSWORD: Grafana says $code"
+    [ "$code" != 401 ]
+}
 if [ -n "$(running langfuse-web)" ]; then
     step "LangFuse accepts every project's credentials"
     check_auths || die "LangFuse refused a credential: that project's traces would be lost"
+fi
+if [ -n "${SMOKE_GRAFANA---grafana}" ] && [ -n "$(running grafana)" ]; then
+    step "Grafana accepts the admin password"
+    check_grafana || die "Grafana refused it: put the password you log in with in the .env, or reset Grafana's"
 fi
 [ "${CHECK_ONLY:-0}" != 1 ] || { echo; echo "Checks passed; nothing was changed (CHECK_ONLY=1)."; exit 0; }
 
