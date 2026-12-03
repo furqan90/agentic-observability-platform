@@ -4,7 +4,7 @@
 #   IMPL_DIR=../deployments/pc-dev ENV_FILE=/secrets/.env PROJECTS_ENV_FILE=/secrets/projects.env bash ci/deploy.sh
 #
 # The platform is this checkout; what differs per implementation is in IMPL_DIR, and secrets are in neither:
-#   settings.env           required: where and how to deploy (below); also Compose variables; no secrets
+#   settings.env           required: where and how to deploy; also Compose variables; no secrets
 #   projects.yaml          required: the projects (replaces otel/projects.yaml)
 #   compose.override.yml   optional: a last Compose file on top
 #   dashboards/*.json      optional: extra Grafana dashboards
@@ -13,12 +13,7 @@
 # DOCKER_HOST              optional: another machine's Docker. Default: this one
 # CHECK_ONLY=1             stop after the checks, before anything is changed
 #
-# settings.env:
-#   OBS_DIR        folder on the Docker host for the config files (all data is in named volumes)
-#   OBS_PROJECT    Compose project name: it names the volumes, so changing it starts with empty ones
-#   BACKUP_DIR     folder on the Docker host for the Postgres dumps
-#   BACKUP_KEEP    how many dumps to keep                          default 5
-#   OBS_PROFILE    Compose profile ("linux": host exporters)       default none
+# ci/settings.schema lists every name these files may hold: its file, whether it's required, its default.
 #
 # Nothing running is touched before "Backup", and nothing is replaced before "Copy".
 # ci/vm-deploy.sh is the pilot VM's own script until the VM moves to this one.
@@ -40,18 +35,16 @@ for f in "$IMPL_DIR/settings.env" "$IMPL_DIR/projects.yaml" "$ENV_FILE"; do [ -f
 
 # A name's value in a file: the last one wins, as in Compose. Quotes and a Windows line ending are dropped.
 from() { { grep "^$2=" "$1" || true; } | tail -1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/"; }
-setting() { from "$IMPL_DIR/settings.env" "$1"; }
 secret() { local v; v=$(from "$ENV_FILE" "$1"); [ -n "$v" ] || [ -z "${PROJECTS_ENV_FILE:-}" ] || v=$(from "$PROJECTS_ENV_FILE" "$1"); printf '%s' "$v"; }
-
-OBS_DIR=$(setting OBS_DIR); OBS_PROJECT=$(setting OBS_PROJECT); BACKUP_DIR=$(setting BACKUP_DIR)
-BACKUP_KEEP=$(setting BACKUP_KEEP); BACKUP_KEEP=${BACKUP_KEEP:-5}; OBS_PROFILE=$(setting OBS_PROFILE)
-for k in OBS_DIR OBS_PROJECT BACKUP_DIR; do [ -n "${!k}" ] || die "settings.env: $k is missing"; done
-case "$OBS_DIR$BACKUP_DIR" in *" "*) die "OBS_DIR and BACKUP_DIR can't contain spaces" ;; esac
-case "$OBS_DIR" in /?*/?*) ;; *) die "OBS_DIR must be a full path, at least two folders deep" ;; esac
-case "$BACKUP_DIR/" in /?*/?*) ;; *) die "BACKUP_DIR must be a full path" ;; esac
-case "$BACKUP_DIR/" in "$OBS_DIR"/*) die "BACKUP_DIR can't be inside OBS_DIR" ;; esac
-case "$BACKUP_KEEP" in ''|*[!0-9]*|0) die "BACKUP_KEEP must be a number from 1" ;; esac
-NET=${OBS_PROJECT}_default
+# An env file for the settings check: the values of the schema's names that aren't secrets, and "x" for any other
+# value that isn't empty. No secret goes into the check's container.
+masked() {
+    awk 'NR == FNR { if ($0 !~ /^#/ && NF >= 5 && $5 != "secret") keep[$1] = 1; next }
+         /^[A-Za-z_][A-Za-z0-9_]*=/ {
+             n = substr($0, 1, index($0, "=") - 1); v = substr($0, index($0, "=") + 1); sub(/\r$/, "", v)
+             if (keep[n]) print n "=" v
+             else { t = v; gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", t); print n "=" (t == "" ? "" : "x") } }' ci/settings.schema "$1"
+}
 COMMIT=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
@@ -61,6 +54,23 @@ step "Platform $COMMIT (${PLATFORM_VERSION:-no version given}) with $(basename "
 os=$(docker version --format '{{.Server.Os}}')
 echo "${DOCKER_HOST:-local docker}: $os, Docker $(docker version --format '{{.Server.Version}}')"
 [ "$os" = linux ] || die "the target's Docker runs $os containers; the stack needs a Linux engine"
+
+step "Settings (ci/settings.schema)"
+mkdir "$STAGE/chk"
+cp ci/settings.schema scripts/check-settings.py "$IMPL_DIR/settings.env" "$STAGE/chk/"
+masked "$ENV_FILE" > "$STAGE/chk/env"
+args="--schema settings.schema --settings settings.env --env env"
+if [ -n "${PROJECTS_ENV_FILE:-}" ]; then masked "$PROJECTS_ENV_FILE" > "$STAGE/chk/projects"; args="$args --projects projects"; fi
+if [ -f "$IMPL_DIR/compose.override.yml" ]; then cp "$IMPL_DIR/compose.override.yml" "$STAGE/chk/override.yml"; args="$args --override override.yml"; fi
+# It answers with the settings, defaults filled in.
+resolved=$(tar -C "$STAGE/chk" -cf - . | docker run --rm -i "$PYTHON" sh -c "mkdir /w && tar -xf - -C /w && cd /w && python check-settings.py $args") \
+    || die "fix the settings above"
+rm -rf "$STAGE/chk"
+setting() { printf '%s\n' "$resolved" | { grep "^$1=" || true; } | cut -d= -f2-; }
+OBS_DIR=$(setting OBS_DIR); OBS_PROJECT=$(setting OBS_PROJECT); BACKUP_DIR=$(setting BACKUP_DIR)
+BACKUP_KEEP=$(setting BACKUP_KEEP); OBS_PROFILE=$(setting OBS_PROFILE)
+NET=${OBS_PROJECT}_default
+echo "ok: project $OBS_PROJECT in $OBS_DIR"
 
 step "Bundle"
 BUNDLE="docker-compose otel clickhouse prometheus grafana loki scripts sdk services"
@@ -92,11 +102,9 @@ tar -xf "$STAGE/gen.tar" -C "$STAGE/b"
 auths=$(awk '{print $1}' "$STAGE/b/otel/needed.txt"); rm "$STAGE/b/otel/needed.txt"
 [ -n "$auths" ] || die "the registry lists no credentials"
 
-step "Secrets (names only)"
+step "The projects' credentials (names only)"
 missing=0
-for k in NEXTAUTH_SECRET SALT ENCRYPTION_KEY POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DATABASE_URL CLICKHOUSE_USER \
-         CLICKHOUSE_PASSWORD LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY \
-         LANGFUSE_S3_EVENT_UPLOAD_BUCKET GRAFANA_ADMIN_PASSWORD $auths; do
+for k in $auths; do
     [ -n "$(secret "$k")" ] || { echo "missing: $k" >&2; missing=1; }
 done
 [ "$missing" = 0 ] || die "add them to the .env (other projects': the projects env file)"
