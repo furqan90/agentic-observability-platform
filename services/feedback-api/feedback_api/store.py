@@ -142,8 +142,12 @@ class Store:
                                order by next_try_at limit %s for update skip locked) returning *""", (limit,)).fetchall()
 
     def sent(self, row: dict) -> None:
-        p = {**{k: row[k] for k in IDENTITY}, "v": row["version"]}
+        """LangFuse accepted all of *row*. The deletes are done even if the feedback has changed since: their ids are
+        never used again."""
+        p = {**{k: row[k] for k in IDENTITY}, "v": row["version"], "deleted": list(row["stale_scores"])}
         with self.pool.connection() as c:
+            if p["deleted"]:
+                c.execute(f"update feedback set stale_scores = stale_scores - %(deleted)s::text[] where {WHERE}", p)
             c.execute(f"""update feedback set scores_pending=false, stale_scores='[]', scores_sent_at=now()
                 where {WHERE} and version = %(v)s""", p)
 
