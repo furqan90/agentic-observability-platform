@@ -22,10 +22,6 @@ services:
       - "9002:9000"   # S3 API on host:9002 (host:9000 is taken by ClickHouse native)
       - "9001:9001"   # web console (http://localhost:9001)
 
-  feedback-api:
-    ports:
-      - "127.0.0.1:8030:8000"   # from this PC only; apps in containers use http://feedback-api:8000 on its network
-
   loki:
     ports:
       - "127.0.0.1:3100:3100"   # Loki API, for curl / logcli on this PC

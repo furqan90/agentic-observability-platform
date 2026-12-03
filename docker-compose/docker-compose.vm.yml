@@ -88,6 +88,7 @@ services:
 
   # Reached by apps on the "telemetry" network as http://feedback-api:8000. Not published.
   feedback-api:
+    ports: !reset []
     environment:
       DEPLOY_ENV: vm
     networks: [default, telemetry]

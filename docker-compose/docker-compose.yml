@@ -21,7 +21,7 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24
+    image: clickhouse/clickhouse-server:24.10.2.80
     restart: unless-stopped
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
@@ -82,7 +82,7 @@ services:
       MC_HOST_local: http://${LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID}:${LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY}@minio:9000
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:3
+    image: langfuse/langfuse-worker:3.178.0
     restart: unless-stopped
     depends_on:
       postgres:    { condition: service_healthy }
@@ -95,7 +95,7 @@ services:
       REDIS_PORT: ${REDIS_PORT}
 
   langfuse-web:
-    image: langfuse/langfuse:3
+    image: langfuse/langfuse:3.178.0
     restart: unless-stopped
     depends_on:
       postgres:    { condition: service_healthy }
@@ -150,6 +150,8 @@ services:
         condition: service_healthy
     volumes:
       - ../otel/projects.yaml:/etc/feedback/projects.yaml:ro
+    ports:
+      - "${FEEDBACK_BIND:-127.0.0.1:8030}:8000"   # this machine only; its containers use host.docker.internal:8030
     # The non-default projects' LangFuse credentials and feedback keys.
     env_file:
       - path: ../otel/langfuse-projects.env
@@ -164,7 +166,7 @@ services:
     mem_limit: 256m
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.12.0
     restart: unless-stopped
     volumes:
       - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
@@ -196,7 +198,7 @@ services:
       - loki_data:/loki
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.0.2
     restart: unless-stopped
     depends_on:
       - prometheus
@@ -224,7 +226,7 @@ services:
   # On AKS in production:       DaemonSet (see Stage 2 k8s/ manifests)
   node-exporter:
     profiles: ["linux"]
-    image: prom/node-exporter:latest
+    image: prom/node-exporter:v1.9.1
     restart: unless-stopped
     command:
       - "--path.rootfs=/host"
@@ -237,7 +239,7 @@ services:
   # the Docker socket and works on Docker Desktop without privileged host mounts.
   cadvisor:
     profiles: ["linux"]
-    image: gcr.io/cadvisor/cadvisor:latest
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
     restart: unless-stopped
     privileged: true
     devices:
@@ -252,7 +254,7 @@ services:
   # Gives per-container CPU/memory metrics. No host-level CPU/mem (use Task Manager
   # for that on Windows). Activated by default (no profile gate).
   cadvisor-windows:
-    image: gcr.io/cadvisor/cadvisor:latest
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
     restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -261,7 +263,7 @@ services:
       - "--store_container_labels=false"
 
   postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:latest
+    image: prometheuscommunity/postgres-exporter:v0.19.1
     restart: unless-stopped
     depends_on:
       postgres:
