@@ -9,8 +9,8 @@ Sends a synthetic agent trace through the full pipeline and confirms:
      default project -- when DEFAULT_LANGFUSE_PUBLIC_KEY/SECRET_KEY are given
 
 Multi-project routing check (see docs/MULTI-PROJECT.md):
-    LANGFUSE_PROJECT=eka                       # slug from otel/projects.yaml
-    LANGFUSE_PUBLIC_KEY / SECRET_KEY           # keys of the *eka* project
+    LANGFUSE_PROJECT=acme                       # slug from otel/projects.yaml
+    LANGFUSE_PUBLIC_KEY / SECRET_KEY           # keys of the *acme* project
     DEFAULT_LANGFUSE_PUBLIC_KEY=pk-lf-local    # keys of the default project (optional)
     DEFAULT_LANGFUSE_SECRET_KEY=sk-lf-local
 

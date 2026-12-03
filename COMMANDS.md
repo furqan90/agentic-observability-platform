@@ -116,7 +116,7 @@ docker compose -f docker-compose/docker-compose.yml --env-file .env up -d
 
 | Service            | URL                              | Notes                              |
 |--------------------|----------------------------------|------------------------------------|
-| LangFuse UI        | http://localhost:3000            | Default login: furqan@example.com / local |
+| LangFuse UI        | http://localhost:3000            | Default login: admin@example.com / local |
 | Grafana            | http://localhost:3001            | admin / $GRAFANA_ADMIN_PASSWORD                  |
 | Prometheus         | http://localhost:9090            | Metrics store + targets view       |
 | OTLP gRPC          | localhost:4317                   | Agents send spans here             |
@@ -162,8 +162,8 @@ python scripts/gen-collector-config.py --list-env      # which env vars the Coll
 # 4. Reload the Collector (recreate so the env file is re-read)
 docker compose -f docker-compose/docker-compose.yml --env-file .env up -d --force-recreate otel-collector
 # 5. Verify routing + isolation
-$env:LANGFUSE_PROJECT = "eka"
-$env:LANGFUSE_PUBLIC_KEY = "pk-lf-<eka>"; $env:LANGFUSE_SECRET_KEY = "sk-lf-<eka>"
+$env:LANGFUSE_PROJECT = "acme"
+$env:LANGFUSE_PUBLIC_KEY = "pk-lf-<acme>"; $env:LANGFUSE_SECRET_KEY = "sk-lf-<acme>"
 $env:DEFAULT_LANGFUSE_PUBLIC_KEY = "pk-lf-local"; $env:DEFAULT_LANGFUSE_SECRET_KEY = "sk-lf-local"
 python scripts/send_test_trace.py
 ```

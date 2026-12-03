@@ -22,7 +22,7 @@ default_project: agents
 projects:
   agents:
     auth_env: LANGFUSE_OTEL_AUTH
-  eka:
+  team-a:
   client-acme:
     endpoint: https://other-langfuse.example.com/api/public/otel
 """
@@ -56,7 +56,7 @@ def test_every_project_gets_exporter_route_and_pipeline():
     cfg = _render(MULTI)
     routing = cfg["connectors"]["routing/langfuse_projects"]
     routes = {r["condition"]: r["pipelines"] for r in routing["table"]}
-    for slug in ("agents", "eka", "client-acme"):
+    for slug in ("agents", "team-a", "client-acme"):
         assert routes[f'attributes["tl.project"] == "{slug}"'] == [f"traces/langfuse-{slug}"]
         pipe = cfg["service"]["pipelines"][f"traces/langfuse-{slug}"]
         assert pipe["receivers"] == ["routing/langfuse_projects"]
@@ -73,14 +73,14 @@ def test_unknown_and_missing_project_go_to_default():
 def test_auth_env_defaults_and_overrides():
     exp = _render(MULTI)["exporters"]
     assert exp["otlp_http/langfuse-agents"]["headers"]["Authorization"] == "Basic ${env:LANGFUSE_OTEL_AUTH}"
-    assert exp["otlp_http/langfuse-eka"]["headers"]["Authorization"] == "Basic ${env:LANGFUSE_OTEL_AUTH_EKA}"
+    assert exp["otlp_http/langfuse-team-a"]["headers"]["Authorization"] == "Basic ${env:LANGFUSE_OTEL_AUTH_TEAM_A}"
     assert (exp["otlp_http/langfuse-client-acme"]["headers"]["Authorization"]
             == "Basic ${env:LANGFUSE_OTEL_AUTH_CLIENT_ACME}")
 
 
 def test_per_project_endpoint_override():
     exp = _render(MULTI)["exporters"]
-    assert exp["otlp_http/langfuse-eka"]["endpoint"] == "http://langfuse-web:3000/api/public/otel"
+    assert exp["otlp_http/langfuse-team-a"]["endpoint"] == "http://langfuse-web:3000/api/public/otel"
     assert exp["otlp_http/langfuse-client-acme"]["endpoint"] == "https://other-langfuse.example.com/api/public/otel"
 
 
@@ -176,7 +176,7 @@ def test_the_redaction_processor_runs_on_logs_only():
 
 
 def test_a_feedback_block_is_checked_and_leaves_the_collector_config_alone():
-    with_feedback = MULTI.replace("  eka:\n", "  eka:\n    feedback:\n      context_keys: [sources]\n")
+    with_feedback = MULTI.replace("  team-a:\n", "  team-a:\n    feedback:\n      context_keys: [sources]\n")
     assert with_feedback != MULTI and _render(with_feedback) == _render(MULTI)
     with pytest.raises(gencfg.RegistryError, match="type must be one of"):
-        gencfg.load_registry(MULTI.replace("  eka:\n", "  eka:\n    feedback: {kinds: {a: {type: text}}}\n"))
+        gencfg.load_registry(MULTI.replace("  team-a:\n", "  team-a:\n    feedback: {kinds: {a: {type: text}}}\n"))

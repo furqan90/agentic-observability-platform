@@ -4,7 +4,7 @@ How the platform sends traces into **more than one Langfuse project**, how to
 add a project, and what is recorded for later: more than one project per
 process, and automating project provisioning through the Langfuse API.
 
-> Design rule (from `ENTERPRISE-SCALE-PLAN.md`): **one project per team/domain,
+> Design rule: **one project per team/domain,
 > not per agent.** Agents are told apart with `tl.agent` metadata, not with
 > project boundaries. That keeps the project count small (tens, not hundreds),
 > which is why per-project Collector config is acceptable.
@@ -15,9 +15,9 @@ process, and automating project provisioning through the Langfuse API.
 
 ```
 Agent (SDK)                          OTel Collector                                   Langfuse
-LANGFUSE_PROJECT=eka                 traces/in
-  └─► resource attr tl.project=eka ─► [ingress pin] ─► redaction ─► batch ─┬─► routing/langfuse_projects
-                                                                     │     tl.project == "eka"    ─► traces/langfuse-eka    ─► otlp_http/langfuse-eka    (Basic $LANGFUSE_OTEL_AUTH_EKA) ─► project "eka"
+LANGFUSE_PROJECT=client-acme                 traces/in
+  └─► resource attr tl.project=client-acme ─► [ingress pin] ─► redaction ─► batch ─┬─► routing/langfuse_projects
+                                                                     │     tl.project == "client-acme"    ─► traces/langfuse-client-acme    ─► otlp_http/langfuse-client-acme    (Basic $LANGFUSE_OTEL_AUTH_CLIENT_ACME) ─► project "client-acme"
                                                                      │     tl.project == "agents" ─► traces/langfuse-agents ─► otlp_http/langfuse-agents (Basic $LANGFUSE_OTEL_AUTH)     ─► project "agents"
                                                                      │     missing / unknown      ─► traces/langfuse-agents  (default_project)
                                                                      └─► span_metrics (dimension tl.project → label tl_project) ─► Prometheus
@@ -66,8 +66,8 @@ fine at team-level project counts.
 2. **Register it** in `otel/projects.yaml`:
    ```yaml
    projects:
-     eka:
-       description: EKA team agents
+     client-acme:
+       description: Acme's support agents
    ```
    Slugs must match `[a-z0-9][a-z0-9_-]*`. The auth env var defaults to
    `LANGFUSE_OTEL_AUTH_<SLUG>` (uppercase, `-` → `_`). Override it with `auth_env:`.
@@ -75,18 +75,18 @@ fine at team-level project counts.
 3. **Regenerate** the Collector config and commit both files:
    ```bash
    python scripts/gen-collector-config.py
-   python scripts/gen-collector-config.py --list-env   # shows LANGFUSE_OTEL_AUTH_EKA
+   python scripts/gen-collector-config.py --list-env   # shows LANGFUSE_OTEL_AUTH_CLIENT_ACME
    ```
 4. **Add the secret** to `otel/langfuse-projects.env` (copy from the `.example`):
    ```bash
-   echo "LANGFUSE_OTEL_AUTH_EKA=$(printf '%s' 'pk-lf-…:sk-lf-…' | base64 | tr -d '\n')" >> otel/langfuse-projects.env
+   echo "LANGFUSE_OTEL_AUTH_CLIENT_ACME=$(printf '%s' 'pk-lf-…:sk-lf-…' | base64 | tr -d '\n')" >> otel/langfuse-projects.env
    ```
    In AKS this becomes a key in the Collector's Kubernetes Secret.
 5. **Reload the Collector** (recreate it so the env file is re-read):
    ```bash
    docker compose -f docker-compose/docker-compose.yml --env-file .env up -d --force-recreate otel-collector
    ```
-6. **Tell the team** to set `LANGFUSE_PROJECT=eka` and use the `eka` project's
+6. **Tell the team** to set `LANGFUSE_PROJECT=client-acme` and use the `client-acme` project's
    API keys for `LANGFUSE_PUBLIC_KEY`/`SECRET_KEY`. Those keys are for REST calls
    (scores, datasets). If they belong to a different project, scores and traces
    split across projects. They need SDK 0.3.0 or later: older versions ignore
@@ -94,13 +94,13 @@ fine at team-level project counts.
    [`AGENT-ONBOARDING.md`](../sdk/python/AGENT-ONBOARDING.md).
 7. **Verify** routing and isolation:
    ```bash
-   LANGFUSE_PROJECT=eka LANGFUSE_PUBLIC_KEY=pk-lf-<eka> LANGFUSE_SECRET_KEY=sk-lf-<eka> \
+   LANGFUSE_PROJECT=client-acme LANGFUSE_PUBLIC_KEY=pk-lf-<client-acme> LANGFUSE_SECRET_KEY=sk-lf-<client-acme> \
    DEFAULT_LANGFUSE_PUBLIC_KEY=pk-lf-local DEFAULT_LANGFUSE_SECRET_KEY=sk-lf-local \
    LANGFUSE_HOST=http://localhost:3000 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
    python scripts/send_test_trace.py
    ```
    The script tags the trace with a unique run tag. It checks the trace arrived in
-   `eka` **and** did not arrive in the default project.
+   `client-acme` **and** did not arrive in the default project.
 
 **Removing a project:** delete it from `projects.yaml`, regenerate, reload. Any
 agent still sending that slug falls through to the default project. Delete the
@@ -174,8 +174,8 @@ conversation belongs to a different client project.
    routes, one per project:
    ```yaml
    - context: span
-     condition: attributes["tl.project"] == "eka"
-     pipelines: [traces/langfuse-eka]
+     condition: attributes["tl.project"] == "client-acme"
+     pipelines: [traces/langfuse-client-acme]
    ```
    Span attribute wins, resource attribute is the fallback, unknown goes to the
    default. `span_metrics` already looks up span attributes before resource
@@ -291,10 +291,10 @@ Langfuse `projectId` as an optional `langfuse_project_id:` field in
 | Default path, real Langfuse (`send_test_trace.py`, no `LANGFUSE_PROJECT`) | ✅ pass through a temporary Collector running this config |
 | Routing logic: registered, unknown, missing and hyphenated slugs; one request with two projects; OTLP HTTP and gRPC | ✅ pass against a stand-in OTLP sink (route and credentials checked per case) |
 | nginx token → project binding (§3) | ✅ pass with the real `nginx.conf` (only token maps changed) against the sink: bound token wins over agent slug and spoofed header, spoofed header dropped for unbound token, bad token gets 401 |
-| End-to-end two-project trace in real Langfuse (`send_test_trace.py` isolation check) | ✅ pass through the live Collector with project `agentic-coding-platform`. A lost export can make a run fail, so retry before debugging routing (2 of 3 runs were lost here) |
-| Default route with a real agent on the live Collector | ✅ one `pilot-agent` request (SDK 0.2.0, no project) landed in the default project and not in `agentic-coding-platform` |
-| Grafana panels and Project variable with `tl_project` data | ✅ viewed in Grafana: Project dropdown present, and filtering to `agentic-coding-platform` removes `pilot-agent` traffic from the panels. Reload the page if the dropdown is missing |
-| `agent_name` label from a real span through the Collector | ✅ a real `pilot-agent` request on SDK 0.3.0 shows `agent_name="secp-pilot-advisor"` in Prometheus |
-| LiteLLM (no SDK) through the live Collector | ✅ a real request through the proxy reached `agentic-coding-platform` and not the default project |
+| End-to-end two-project trace in real Langfuse (`send_test_trace.py` isolation check) | ✅ pass through the live Collector with a second project. A lost export can make a run fail, so retry before debugging routing (2 of 3 runs were lost here) |
+| Default route with a real agent on the live Collector | ✅ a real agent's request (SDK 0.2.0, no project) landed in the default project and not in the second one |
+| Grafana panels and Project variable with `tl_project` data | ✅ viewed in Grafana: Project dropdown present, and filtering to the second project removes the default project's agent from the panels. Reload the page if the dropdown is missing |
+| `agent_name` label from a real span through the Collector | ✅ a real agent's request on SDK 0.3.0 shows its `agent_name` in Prometheus |
+| An LLM proxy without the SDK (LiteLLM) through the live Collector | ✅ a real request through the proxy reached its project and not the default one |
 | Export reliability on the host → published-port path | ⚠️ intermittent failures, cause unknown. See the failure table in §3 |
 | Org API availability on our edition (§5.2) | ⏳ needs an org key from the UI. A project key gets 403, which says nothing about the edition. `.env` sets no `LANGFUSE_EE_LICENSE_KEY` or `ADMIN_API_KEY` |

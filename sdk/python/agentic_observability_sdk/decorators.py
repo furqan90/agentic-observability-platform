@@ -7,7 +7,7 @@
 Usage:
     from agentic_observability_sdk import trace_agent, trace_tool
 
-    @trace_agent(name="eka-query-agent", tags=["eka", "rag"])
+    @trace_agent(name="acme-query-agent", tags=["acme", "rag"])
     async def run_query(user_input: str) -> str: ...
 
     @trace_tool(name="vector-search")

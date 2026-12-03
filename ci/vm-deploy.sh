@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Deploy the observability stack to the pilot VM (docs/PLAN_vm_observability.md, V2). Run from the repo root by
+# Deploy the observability stack to a VM (docs/PLAN_vm_observability.md, V2). Run from the repo root by
 # ci/Jenkinsfile.vm, or by hand:
 #
-#   DOCKER_HOST=ssh://secp@172.20.0.46:2223 ENV_FILE=.env.vm bash ci/vm-deploy.sh
+#   DOCKER_HOST=ssh://<user>@<vm>:<port> ENV_FILE=.env.vm bash ci/vm-deploy.sh
 #
-# It drives the VM's Docker over SSH, as the pilot's Target stage does: nothing is installed on the VM and no
+# It drives the VM's Docker over SSH: nothing is installed on the VM and no
 # sudo is needed. Compose itself runs on the VM, in a docker:cli container that mounts $OBS_DIR at the same
 # path, so the base file's relative bind mounts (../otel, ../grafana, ../.env, ...) resolve to real VM paths.
 #
