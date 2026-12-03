@@ -175,7 +175,7 @@ services:
       - "127.0.0.1:9090:9090"
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--storage.tsdb.retention.time=30d"
+      - "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_DAYS:-30}d"
       - "--web.enable-lifecycle"
 
   # One-shot: a fresh named volume is root-owned, and the Collector runs as 10001 (no writable directory in
@@ -192,7 +192,9 @@ services:
   loki:
     image: grafana/loki:3.7.10
     restart: unless-stopped
-    command: ["-config.file=/etc/loki/loki-config.yaml"]
+    command: ["-config.file=/etc/loki/loki-config.yaml", "-config.expand-env=true"]
+    environment:
+      LOKI_RETENTION_DAYS: ${LOKI_RETENTION_DAYS:-30}
     volumes:
       - ../loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
       - loki_data:/loki

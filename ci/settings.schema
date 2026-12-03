@@ -27,6 +27,8 @@ OBS_PROFILE                                  settings  optional  -              
 DEPLOY_ENV                                   settings  optional  local                   name    deployment.environment on the platform's own telemetry (feedback-api)
 FEEDBACK_BIND                                settings  optional  127.0.0.1:8030          bind    where feedback-api listens on the host
 LANGFUSE_PUBLIC_URL                          settings  optional  http://localhost:3000   url     LangFuse as a browser reaches it: Grafana's "Open in LangFuse" links
+LOKI_RETENTION_DAYS                          settings  optional  30                      count   days Loki keeps logs
+PROMETHEUS_RETENTION_DAYS                    settings  optional  30                      count   days Prometheus keeps metrics
 
 NEXTAUTH_SECRET                              env       required  -                       secret  LangFuse's session signing key
 SALT                                         env       required  -                       secret  LangFuse's API key hashing salt
