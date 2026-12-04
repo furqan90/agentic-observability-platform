@@ -152,11 +152,11 @@ services:
 
   # Feedback on any project's traces (services/feedback-api/README.md). Without FEEDBACK_KEY_<SLUG> it runs and
   # refuses everyone. Its database, "feedback", is created on first start in the stack's Postgres.
+  # The image of this release, published by ci/release-image.sh on its tag; the release raises the version here.
+  # To run a checkout's own code instead, a folder's compose.override.yml gives it a build: and a local image name
+  # (services/feedback-api/README.md).
   feedback-api:
-    build:
-      context: ..
-      dockerfile: services/feedback-api/Dockerfile
-    image: feedback-api:local
+    image: ghcr.io/furqan90/feedback-api:1.0.0
     restart: unless-stopped
     depends_on:
       postgres:

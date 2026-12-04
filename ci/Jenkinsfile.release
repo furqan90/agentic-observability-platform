@@ -1,0 +1,48 @@
+// Publishes a release's feedback-api image to GHCR. All the work is in ci/release-image.sh, so a release by hand runs
+// the same steps.
+// Job "observability-release": Pipeline from SCM on this repo, script path ci/Jenkinsfile.release, run by hand after
+// the tag is pushed to GitHub. The script builds the tag itself, whatever branch this file is read from.
+// Credential ghcr-push (Username with password: a token that may write packages).
+pipeline {
+    agent any
+    options {
+        disableConcurrentBuilds()
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 120, unit: 'MINUTES')
+    }
+    parameters {
+        string(name: 'TAG', defaultValue: '', trim: true,
+               description: 'The release tag, already on GitHub: v1.0.0, or v1.0.0-rc.1 for a try.')
+        booleanParam(name: 'DRY_RUN', defaultValue: false, description: 'Only check the tag; build and push nothing.')
+    }
+    environment {
+        // Per-build docker login, deleted in post: the token never lands in jenkins_home.
+        DOCKER_CONFIG = "${WORKSPACE}/.docker"
+    }
+    stages {
+        stage('Login') {
+            when { expression { !params.DRY_RUN } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'ghcr-push',
+                        usernameVariable: 'GHCR_USER', passwordVariable: 'GHCR_TOKEN')]) {
+                    sh 'echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin'
+                }
+            }
+        }
+        stage('Publish') {
+            steps {
+                sh '''
+                    # The parameter is true/false; the script takes 1/0.
+                    if [ "$DRY_RUN" = true ]; then export DRY_RUN=1; else export DRY_RUN=0; fi
+                    bash ci/release-image.sh "$TAG"
+                '''
+            }
+        }
+    }
+    post {
+        always {
+            sh 'docker logout ghcr.io > /dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"'
+        }
+    }
+}

@@ -218,7 +218,8 @@ compose() {
 
 step "Pull and build"
 compose pull -q --ignore-buildable
-compose build -q feedback-api
+# Only what the folder's compose.override.yml builds from source (pc-dev: feedback-api); otherwise nothing.
+compose build -q
 
 step "Up"
 compose run --rm minio-init

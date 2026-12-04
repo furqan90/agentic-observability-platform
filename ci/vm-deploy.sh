@@ -58,7 +58,6 @@ step "Copying the config bundle to $OBS_DIR"
 # Replace the config folders whole, so a file deleted in git is deleted there too. Data lives in named volumes.
 tar -cf - docker-compose otel/otel-collector-config.yaml otel/projects.yaml clickhouse prometheus grafana loki \
           scripts/send_test_trace.py scripts/send_test_log.py sdk/python/agentic_observability_sdk \
-          services .dockerignore \
     | docker run --rm -i -v "$OBS_DIR:/obs" "$ALPINE" sh -c '
         cd /obs && rm -rf docker-compose otel clickhouse prometheus grafana loki scripts sdk services && tar -xf - \
         && find . -path ./.env -prune -o -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +'
@@ -74,11 +73,8 @@ compose() {
         --env-file .env $PROFILE_ARGS "$@"
 }
 
-step "Pull"
+step "Pull (feedback-api too: the release's image on GHCR)"
 compose pull -q --ignore-buildable
-
-step "Build feedback-api (not in a registry: built on the target from the bundle)"
-compose build -q feedback-api
 
 step "Bucket (minio-init, run alone: 'up --wait' counts its exit as a failure)"
 compose run --rm minio-init
