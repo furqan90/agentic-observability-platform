@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Deploy the observability stack to the pilot VM (docs/PLAN_vm_observability.md, V2). Run from the repo root by
+# Deploy the observability stack to a VM (docs/PLAN_vm_observability.md, V2). Run from the repo root by
 # ci/Jenkinsfile.vm, or by hand:
 #
-#   DOCKER_HOST=ssh://secp@172.20.0.46:2223 ENV_FILE=.env.vm bash ci/vm-deploy.sh
+#   DOCKER_HOST=ssh://<user>@<vm>:<port> ENV_FILE=.env.vm bash ci/vm-deploy.sh
 #
-# It drives the VM's Docker over SSH, as the pilot's Target stage does: nothing is installed on the VM and no
+# It drives the VM's Docker over SSH: nothing is installed on the VM and no
 # sudo is needed. Compose itself runs on the VM, in a docker:cli container that mounts $OBS_DIR at the same
 # path, so the base file's relative bind mounts (../otel, ../grafana, ../.env, ...) resolve to real VM paths.
 #
@@ -42,7 +42,7 @@ echo "${DOCKER_HOST:-local docker}: $os, Docker $(docker version --format '{{.Se
 step "Checking the env file (values not shown)"
 missing=0
 for k in NEXTAUTH_SECRET SALT ENCRYPTION_KEY LANGFUSE_INIT_PROJECT_PUBLIC_KEY LANGFUSE_INIT_PROJECT_SECRET_KEY \
-         LANGFUSE_INIT_USER_EMAIL LANGFUSE_INIT_USER_PASSWORD POSTGRES_PASSWORD DATABASE_URL CLICKHOUSE_PASSWORD \
+         LANGFUSE_INIT_USER_EMAIL LANGFUSE_INIT_USER_PASSWORD POSTGRES_PASSWORD CLICKHOUSE_PASSWORD \
          LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY LANGFUSE_OTEL_AUTH \
          GRAFANA_ADMIN_PASSWORD; do
     [ -n "$(envval $k)" ] || { echo "missing: $k" >&2; missing=1; }
@@ -59,7 +59,7 @@ step "Copying the config bundle to $OBS_DIR"
 tar -cf - docker-compose otel/otel-collector-config.yaml otel/projects.yaml clickhouse prometheus grafana loki \
           scripts/send_test_trace.py scripts/send_test_log.py sdk/python/agentic_observability_sdk \
     | docker run --rm -i -v "$OBS_DIR:/obs" "$ALPINE" sh -c '
-        cd /obs && rm -rf docker-compose otel clickhouse prometheus grafana loki scripts sdk && tar -xf - \
+        cd /obs && rm -rf docker-compose otel clickhouse prometheus grafana loki scripts sdk services && tar -xf - \
         && find . -path ./.env -prune -o -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +'
 docker run --rm -i -v "$OBS_DIR:/obs" "$ALPINE" sh -c 'umask 077 && cat > /obs/.env' < "$ENV_FILE"
 echo "ok"
@@ -73,8 +73,8 @@ compose() {
         --env-file .env $PROFILE_ARGS "$@"
 }
 
-step "Pull"
-compose pull -q
+step "Pull (feedback-api too: the release's image on GHCR)"
+compose pull -q --ignore-buildable
 
 step "Bucket (minio-init, run alone: 'up --wait' counts its exit as a failure)"
 compose run --rm minio-init

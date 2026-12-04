@@ -1,0 +1,9 @@
+fastapi==0.141.1
+uvicorn==0.54.0
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+PyYAML==6.0.4
+# agentic-observability-sdk's own needs (it is installed without dependencies: this service doesn't trace)
+opentelemetry-sdk==1.40.0
+opentelemetry-exporter-otlp-proto-http==1.40.0
+opentelemetry-instrumentation-logging==0.61b0

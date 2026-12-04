@@ -14,7 +14,7 @@ for stamping them — agent code should never set them directly.
 
 | Attribute | Type | Required | Notes |
 |---|---|---|---|
-| `tl.team` | string | ✅ | Owning team slug. e.g. `eka-team` |
+| `tl.team` | string | ✅ | Owning team slug. e.g. `acme-team` |
 | `tl.agent` | string | ✅ | Agent identifier. e.g. `incident-agent` |
 | `tl.agent_ver` | string | ✅ | Semver. e.g. `1.4.2` |
 | `tl.env` | string | ✅ | `prod` \| `staging` \| `dev` |

@@ -3,6 +3,7 @@
 Render the OTel Collector config from the Langfuse project registry.
 
     otel/projects.yaml                    (which projects exist, which env var holds each key)
+  + otel/redaction.extra.json             (optional: a deployment's own log redaction rules, after the platform's)
   + otel/otel-collector-config.tmpl.yaml  (everything else)
   = otel/otel-collector-config.yaml       (GENERATED — committed so compose works out of the box)
 
@@ -17,6 +18,7 @@ Requires PyYAML (pip install pyyaml).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -30,11 +32,19 @@ TEMPLATE = ROOT / "otel" / "otel-collector-config.tmpl.yaml"
 OUTPUT = ROOT / "otel" / "otel-collector-config.yaml"
 # The platform's one log redaction rule set, shared with the SDK (docs/PLAN_request_logs_and_debug.md §2.2).
 REDACTION_RULES = ROOT / "sdk" / "python" / "agentic_observability_sdk" / "redaction_rules.json"
+# A deployment's own extra rules (ci/deploy.sh puts <folder>/redaction.extra.json here). Collector only: the SDK
+# in each process keeps the platform's rules.
+EXTRA_REDACTION = ROOT / "otel" / "redaction.extra.json"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 ROUTING_ID = "routing/langfuse_projects"
 PROJECT_ATTR = "tl.project"
+# The projects' feedback: blocks are checked with the feedback service's own rules (standard library only).
+_spec = importlib.util.spec_from_file_location(
+    "feedback_schema", ROOT / "services" / "feedback-api" / "feedback_api" / "schema.py")
+feedback_schema = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(feedback_schema)
 
 
 class RegistryError(ValueError):
@@ -67,6 +77,11 @@ def load_registry(text: str) -> dict:
             raise RegistryError(f"invalid project slug {slug!r}: must match {SLUG_RE.pattern}")
         if not isinstance(cfg, dict):
             raise RegistryError(f"project {slug!r}: settings must be a mapping")
+        if "feedback" in cfg:
+            try:
+                feedback_schema.load(slug, cfg["feedback"])
+            except feedback_schema.SchemaError as exc:
+                raise RegistryError(str(exc)) from None
         auth_env = cfg.get("auth_env") or default_auth_env(slug)
         if not ENV_RE.match(auth_env):
             raise RegistryError(f"project {slug!r}: invalid auth_env {auth_env!r}")
@@ -118,6 +133,82 @@ def load_redaction_rules() -> dict:
     return json.loads(REDACTION_RULES.read_text(encoding="utf-8"))
 
 
+# What RE2 (the Collector) doesn't run: lookaround and backreferences. Python's re would accept them, so the
+# examples alone wouldn't catch it.
+_NOT_RE2 = re.compile(r"\(\?<?[=!]|\\[1-9]|\(\?P=")
+_KEY_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _python_replacement(replacement: str) -> str:
+    # As the SDK: the rule file uses RE2's "$1", Python's re wants "\g<1>".
+    return re.sub(r"\$(\d+)", r"\\g<\1>", replacement.replace("\\", "\\\\"))
+
+
+def redact(rules: dict, text: str) -> str:
+    """*text* through every pattern in order, as the Collector runs them (Python's re; RE2 is checked by
+    scripts/check_collector_redaction.py)."""
+    for p in rules["patterns"]:
+        text = re.sub(p["regex"], _python_replacement(p["replacement"]), text)
+    return text
+
+
+def merge_redaction(core: dict, extra: dict) -> dict:
+    """A deployment's extra rules (redaction.extra.json) appended to the platform's: they run after them, and
+    can't change or remove one. Each extra pattern brings examples, checked here with every rule in place.
+
+        {"patterns": [{"name", "regex", "replacement", "must_change": [[before, after], ...], "must_keep": [...]}],
+         "sensitive_keys": ["employee_id", ...]}     exact attribute names, any case, dropped like the core's
+    """
+    if not isinstance(extra, dict) or set(extra) - {"_about", "patterns", "sensitive_keys"}:
+        raise RegistryError("redaction.extra.json: only 'patterns' and 'sensitive_keys' can be added")
+    patterns, keys = extra.get("patterns", []), extra.get("sensitive_keys", [])
+    if not isinstance(patterns, list) or not isinstance(keys, list) or not (patterns or keys):
+        raise RegistryError("redaction.extra.json: 'patterns' and 'sensitive_keys' are lists, and one has entries")
+    names = {p["name"] for p in core["patterns"]}
+    for p in patterns:
+        if not isinstance(p, dict) or set(p) - {"name", "regex", "replacement", "must_change", "must_keep", "_note"}:
+            raise RegistryError(f"redaction.extra.json: a pattern has unknown fields: {p!r:.80}")
+        name = p.get("name")
+        if not isinstance(name, str) or not SLUG_RE.match(name) or name in names:
+            raise RegistryError(f"redaction.extra.json: pattern name {name!r} is missing, not a slug, or taken")
+        names.add(name)
+        for field in ("regex", "replacement"):
+            if not isinstance(p.get(field), str) or not p[field] and field == "regex":
+                raise RegistryError(f"redaction.extra.json: {name}: '{field}' must be a string")
+        if _NOT_RE2.search(p["regex"]):
+            raise RegistryError(f"redaction.extra.json: {name}: lookaround and backreferences don't run in the Collector")
+        try:
+            re.compile(p["regex"])
+        except re.error as exc:
+            raise RegistryError(f"redaction.extra.json: {name}: {exc}") from None
+        changes = p.get("must_change")
+        if not (isinstance(changes, list) and changes and all(isinstance(c, list) and len(c) == 2 for c in changes)):
+            raise RegistryError(f"redaction.extra.json: {name}: 'must_change' needs [before, after] examples")
+        if not isinstance(p.get("must_keep", []), list):
+            raise RegistryError(f"redaction.extra.json: {name}: 'must_keep' must be a list")
+    for k in keys:
+        if not isinstance(k, str) or not _KEY_NAME.match(k):
+            raise RegistryError(f"redaction.extra.json: sensitive key {k!r} must be an exact name (letters, digits, _ . -)")
+
+    core_keys = core["sensitive_keys"]["regex"]
+    if keys:
+        if not core_keys.startswith("(?i)"):
+            raise RegistryError("the platform's sensitive_keys regex no longer starts with (?i)")
+        core_keys = "(?i)(?:" + core_keys[4:] + ")|^(?:" + "|".join(re.escape(k) for k in keys) + ")$"
+    merged = {**core, "patterns": core["patterns"] + [dict(p) for p in patterns],
+              "sensitive_keys": {**core["sensitive_keys"], "regex": core_keys,
+                                 "must_match": core["sensitive_keys"]["must_match"] + keys}}
+    for p in patterns:                          # with every rule in place, as the Collector runs them
+        for before, after in p["must_change"]:
+            if redact(merged, before) != after:
+                raise RegistryError(f"redaction.extra.json: {p['name']}: {before!r} becomes "
+                                    f"{redact(merged, before)!r}, not {after!r}")
+        for text in p.get("must_keep", []):
+            if redact(merged, text) != text:
+                raise RegistryError(f"redaction.extra.json: {p['name']}: {text!r} must stay as it is")
+    return merged
+
+
 def _exporter_id(slug: str) -> str:
     return f"otlp_http/langfuse-{slug}"
 
@@ -154,6 +245,17 @@ def render(registry: dict, template: str, redaction: "dict | None" = None) -> st
             f"    endpoint: {p['endpoint']}",
             "    headers:",
             f"      Authorization: \"Basic ${{env:{p['auth_env']}}}\"",
+            # A LangFuse restart or outage: the batches wait on disk, also across a Collector restart. Without this
+            # the Collector keeps them in memory and drops them after 5 minutes.
+            "    sending_queue:",
+            "      enabled: true",
+            "      storage: file_storage/queue",
+            "      queue_size: 1000",
+            "    retry_on_failure:",
+            "      enabled: true",
+            "      initial_interval: 5s",
+            "      max_interval: 30s",
+            "      max_elapsed_time: 30m",
         ]
 
     pipelines: list[str] = []
@@ -189,7 +291,10 @@ def render(registry: dict, template: str, redaction: "dict | None" = None) -> st
 
 def generate() -> tuple[dict, str]:
     registry = load_registry(REGISTRY.read_text(encoding="utf-8"))
-    return registry, render(registry, TEMPLATE.read_text(encoding="utf-8"))
+    redaction = load_redaction_rules()
+    if EXTRA_REDACTION.exists():
+        redaction = merge_redaction(redaction, json.loads(EXTRA_REDACTION.read_text(encoding="utf-8")))
+    return registry, render(registry, TEMPLATE.read_text(encoding="utf-8"), redaction)
 
 
 def main(argv: list[str] | None = None) -> int:

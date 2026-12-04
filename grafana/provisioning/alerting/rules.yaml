@@ -1,0 +1,57 @@
+# The platform's own alarms: Grafana > Alerting. They show there at once; a contact point (email, Teams) is a setting of
+# each implementation, made in Grafana. "$$" is a literal "$" in provisioning files.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: platform
+    folder: Platform alerts
+    interval: 1m
+    rules:
+      - uid: clickhouse-readonly
+        title: ClickHouse can't store traces
+        condition: C
+        for: 3m
+        noDataState: Alerting        # it isn't answering at all
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: >-
+            LangFuse's trace database is read-only (it lost its Keeper, for example after the machine slept) or down.
+            LangFuse's own health check doesn't notice. Restart the clickhouse container, and leave LangFuse running.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: "max(ClickHouseMetrics_ReadonlyReplica)" }
+          - &above_zero
+            refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+      - uid: telemetry-dropped
+        title: Traces or logs were dropped
+        condition: C
+        for: 0s
+        noDataState: Alerting        # the Collector isn't answering
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: >-
+            The Collector gave up on sending spans or log records in the last 15 minutes: LangFuse or Loki was away for
+            over 30 minutes, or refused them. The collector's log says which ("Dropping data").
+        data:
+          # Compared with 15 minutes ago, not increase(): the counter only exists from the first failure on.
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                ((sum({__name__=~"otelcol_exporter_(send|enqueue)_failed_(spans|log_records)"}) or vector(0))
+                - (sum({__name__=~"otelcol_exporter_(send|enqueue)_failed_(spans|log_records)"} offset 15m) or vector(0)))
+                and on() (up{job="otel-collector-internal"} == 1)
+          - *above_zero

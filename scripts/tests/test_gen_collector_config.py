@@ -22,7 +22,7 @@ default_project: agents
 projects:
   agents:
     auth_env: LANGFUSE_OTEL_AUTH
-  eka:
+  team-a:
   client-acme:
     endpoint: https://other-langfuse.example.com/api/public/otel
 """
@@ -44,11 +44,19 @@ def test_committed_config_is_up_to_date():
     assert gencfg.main(["--check"]) == 0
 
 
+def test_every_projects_traces_wait_on_disk_while_langfuse_is_down():
+    cfg = _render(MULTI)
+    for name, exp in cfg["exporters"].items():
+        if name.startswith("otlp_http/"):                    # LangFuse's and Loki's
+            assert exp["sending_queue"]["storage"] == "file_storage/queue" in cfg["service"]["extensions"], name
+            assert exp["retry_on_failure"]["max_elapsed_time"] == "30m", name
+
+
 def test_every_project_gets_exporter_route_and_pipeline():
     cfg = _render(MULTI)
     routing = cfg["connectors"]["routing/langfuse_projects"]
     routes = {r["condition"]: r["pipelines"] for r in routing["table"]}
-    for slug in ("agents", "eka", "client-acme"):
+    for slug in ("agents", "team-a", "client-acme"):
         assert routes[f'attributes["tl.project"] == "{slug}"'] == [f"traces/langfuse-{slug}"]
         pipe = cfg["service"]["pipelines"][f"traces/langfuse-{slug}"]
         assert pipe["receivers"] == ["routing/langfuse_projects"]
@@ -65,14 +73,14 @@ def test_unknown_and_missing_project_go_to_default():
 def test_auth_env_defaults_and_overrides():
     exp = _render(MULTI)["exporters"]
     assert exp["otlp_http/langfuse-agents"]["headers"]["Authorization"] == "Basic ${env:LANGFUSE_OTEL_AUTH}"
-    assert exp["otlp_http/langfuse-eka"]["headers"]["Authorization"] == "Basic ${env:LANGFUSE_OTEL_AUTH_EKA}"
+    assert exp["otlp_http/langfuse-team-a"]["headers"]["Authorization"] == "Basic ${env:LANGFUSE_OTEL_AUTH_TEAM_A}"
     assert (exp["otlp_http/langfuse-client-acme"]["headers"]["Authorization"]
             == "Basic ${env:LANGFUSE_OTEL_AUTH_CLIENT_ACME}")
 
 
 def test_per_project_endpoint_override():
     exp = _render(MULTI)["exporters"]
-    assert exp["otlp_http/langfuse-eka"]["endpoint"] == "http://langfuse-web:3000/api/public/otel"
+    assert exp["otlp_http/langfuse-team-a"]["endpoint"] == "http://langfuse-web:3000/api/public/otel"
     assert exp["otlp_http/langfuse-client-acme"]["endpoint"] == "https://other-langfuse.example.com/api/public/otel"
 
 
@@ -162,3 +170,89 @@ def test_the_redaction_processor_runs_on_logs_only():
     for name, pipeline in cfg["service"]["pipelines"].items():
         has = "transform/log_redaction" in pipeline.get("processors", [])
         assert has == name.startswith("logs"), name
+
+
+# ── feedback: blocks (services/feedback-api) ─────────────────────────────────────────────────────────────
+
+
+def test_a_feedback_block_is_checked_and_leaves_the_collector_config_alone():
+    with_feedback = MULTI.replace("  team-a:\n", "  team-a:\n    feedback:\n      context_keys: [sources]\n")
+    assert with_feedback != MULTI and _render(with_feedback) == _render(MULTI)
+    with pytest.raises(gencfg.RegistryError, match="type must be one of"):
+        gencfg.load_registry(MULTI.replace("  team-a:\n", "  team-a:\n    feedback: {kinds: {a: {type: text}}}\n"))
+
+
+# ── A deployment's extra redaction rules (redaction.extra.json) ─────────────────────────────────────────────────
+
+EXTRA = {
+    "patterns": [{
+        "name": "employee_number",
+        "regex": r"\bEMP-[0-9]{6}\b",
+        "replacement": "EMP-<redacted>",
+        "must_change": [["by EMP-123456 today", "by EMP-<redacted> today"]],
+        "must_keep": ["EMP-12", "TEMP-123456"],
+    }],
+    "sensitive_keys": ["employee_id"],
+}
+
+
+def _extra(**changes):
+    import copy
+    e = copy.deepcopy(EXTRA)
+    e["patterns"][0].update(changes)
+    return e
+
+
+def test_extra_rules_run_after_every_platform_rule():
+    merged = gencfg.merge_redaction(gencfg.load_redaction_rules(), EXTRA)
+    text = gencfg.render(gencfg.load_registry(MULTI), TEMPLATE, redaction=merged)
+    names = [r["name"] for r in merged["patterns"]]
+    assert names[-1] == "employee_number" and len(names) == len(gencfg.load_redaction_rules()["patterns"]) + 1
+    positions = [text.index(f"# {n}\n") for n in names]
+    assert positions == sorted(positions)
+
+
+def test_extra_sensitive_keys_are_dropped_besides_the_platforms():
+    import re
+    merged = gencfg.merge_redaction(gencfg.load_redaction_rules(), EXTRA)
+    keys = re.compile(merged["sensitive_keys"]["regex"])
+    assert all(keys.search(k) for k in ["employee_id", "EMPLOYEE_ID", "password", "api_key"])
+    assert not any(keys.search(k) for k in ["tokens", "employee_ids", "my_employee_id"])
+    text = gencfg.render(gencfg.load_registry(MULTI), TEMPLATE, redaction=merged)
+    st = yaml.safe_load(text)["processors"]["transform/log_redaction"]["log_statements"][0]["statements"]
+    assert st[-1].startswith("delete_matching_keys(attributes, ") and "employee_id" in st[-1]
+
+
+@pytest.mark.parametrize("extra, msg", [
+    ({**EXTRA, "remove": ["email"]}, "only 'patterns' and 'sensitive_keys'"),
+    ({"patterns": [], "sensitive_keys": []}, "one has entries"),
+    (_extra(name="email"), "taken"),
+    (_extra(regex="(?<=id )[0-9]+"), "lookaround"),
+    (_extra(regex=r"(a)\1"), "backreferences"),
+    (_extra(regex="(unclosed"), "employee_number"),
+    (_extra(must_change=[]), "must_change"),
+    (_extra(must_change=[["by EMP-123456", "by EMP-123456"]]), "becomes"),
+    (_extra(must_keep=["EMP-654321"]), "must stay"),
+    ({"sensitive_keys": ["employee id"]}, "exact name"),
+])
+def test_a_wrong_extra_rule_is_refused(extra, msg):
+    with pytest.raises(gencfg.RegistryError, match=msg):
+        gencfg.merge_redaction(gencfg.load_redaction_rules(), extra)
+
+
+def test_an_extra_rule_is_checked_with_the_platforms_rules_in_place():
+    # The platform's email rule runs first, so an extra rule can't expect to see the address.
+    with pytest.raises(gencfg.RegistryError, match="becomes"):
+        gencfg.merge_redaction(gencfg.load_redaction_rules(), _extra(
+            regex=r"[a-z]+@corp\.example", replacement="<staff>",
+            must_change=[["from ann@corp.example", "from <staff>"]], must_keep=[]))
+
+
+def test_generate_takes_the_extra_file_when_there_is_one(tmp_path, monkeypatch):
+    import json
+    f = tmp_path / "redaction.extra.json"
+    f.write_text(json.dumps(EXTRA), encoding="utf-8")
+    monkeypatch.setattr(gencfg, "EXTRA_REDACTION", f)
+    assert "# employee_number\n" in gencfg.generate()[1]
+    monkeypatch.setattr(gencfg, "EXTRA_REDACTION", tmp_path / "none.json")
+    assert "# employee_number\n" not in gencfg.generate()[1]

@@ -26,8 +26,8 @@
 #    python scripts/gen-collector-config.py
 # ─────────────────────────────────────────────────────────────────────
 extensions:
-  # Persistent export queue for logs: a Loki restart or outage holds records here (a named volume, made
-  # writable for the Collector's user 10001 by otel-queue-init) and resends them.
+  # Persistent export queues for logs and traces: a Loki or LangFuse restart or outage holds records here (a named
+  # volume, made writable for the Collector's user 10001 by otel-queue-init) and resends them.
   file_storage/queue:
     directory: /var/lib/otelcol/queue
     timeout: 1s
@@ -63,9 +63,6 @@ connectors:
       - context: resource
         condition: attributes["tl.project"] == "agents"
         pipelines: [traces/langfuse-agents]
-      - context: resource
-        condition: attributes["tl.project"] == "agentic-coding-platform"
-        pipelines: [traces/langfuse-agentic-coding-platform]
 
 processors:
   # First in every receiving pipeline: a burst (a crash loop's logs) must not take the Collector down,
@@ -143,16 +140,21 @@ exporters:
   # Traces → LangFuse via its native OTLP endpoint, one exporter per project.
   # Each Authorization header is base64("public_key:secret_key") of that project.
   # "otlphttp" alias deprecated in v0.153.0+; use "otlp_http"
+  # Queue on disk, retried for 30 min, as for logs below.
   # project: agents (default)
   otlp_http/langfuse-agents:
     endpoint: http://langfuse-web:3000/api/public/otel
     headers:
       Authorization: "Basic ${env:LANGFUSE_OTEL_AUTH}"
-  # project: agentic-coding-platform
-  otlp_http/langfuse-agentic-coding-platform:
-    endpoint: http://langfuse-web:3000/api/public/otel
-    headers:
-      Authorization: "Basic ${env:LANGFUSE_OTEL_AUTH_AGENTIC_CODING_PLATFORM}"
+    sending_queue:
+      enabled: true
+      storage: file_storage/queue
+      queue_size: 1000
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 30m
 
   # Metrics → Prometheus scrape endpoint on :8889
   prometheus:
@@ -194,9 +196,6 @@ service:
     traces/langfuse-agents:
       receivers: [routing/langfuse_projects]
       exporters: [otlp_http/langfuse-agents]
-    traces/langfuse-agentic-coding-platform:
-      receivers: [routing/langfuse_projects]
-      exporters: [otlp_http/langfuse-agentic-coding-platform]
     metrics:
       # otlp: accepts push metrics from SDK (token/cost counters via OTLP /v1/metrics)
       # span_metrics: receives RED metrics generated from the traces pipeline above

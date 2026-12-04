@@ -307,7 +307,7 @@ never the user's question or the answer: LangFuse already holds those. Details: 
 ```python
 from agentic_observability_sdk import trace_agent, record_usage
 
-@trace_agent(name="eka-query-agent", tags=["eka", "rag"])
+@trace_agent(name="acme-query-agent", tags=["acme", "rag"])
 def run_agent(user_input: str) -> str:
     results = search_knowledge_base(user_input)
     answer  = generate_response(results)
@@ -315,7 +315,7 @@ def run_agent(user_input: str) -> str:
     # Record token usage + cost so they appear in the Grafana cost panel.
     # LangFuse also captures these from the span attributes automatically.
     record_usage(
-        agent="eka-query-agent",
+        agent="acme-query-agent",
         model="gpt-4o",
         input_tokens=1200,
         output_tokens=350,
@@ -647,5 +647,5 @@ agent code is a review-blocking violation.
 | Default public key | `pk-lf-local` (local dev only — rotate for production) |
 | Default secret key | `sk-lf-local` (local dev only — rotate for production) |
 | Platform command reference | [`../COMMANDS.md`](../COMMANDS.md) |
-| Architecture & design rationale | [`../observability-plan.md`](../observability-plan.md) |
+| Architecture | [`../observability-architecture.html`](../observability-architecture.html) |
 | Official LangFuse v3 OTel docs | https://langfuse.com/docs/opentelemetry/introduction |

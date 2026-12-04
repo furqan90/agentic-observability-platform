@@ -77,10 +77,10 @@ def run(project=None, pre_register=False, extra_env=None):
 
 
 def test_project_is_stamped_on_every_span_resource():
-    r = run(project="eka")
+    r = run(project="acme")
     assert r["names"] == ["agent", "tool"]
     for res in r["resources"]:
-        assert res["tl.project"] == "eka"
+        assert res["tl.project"] == "acme"
         assert res["langfuse.environment"] == "test"
 
 
@@ -93,7 +93,7 @@ def test_no_project_keeps_langfuse_default_provider():
 
 
 def test_release_is_mirrored_onto_resource():
-    r = run(project="eka", extra_env={"LANGFUSE_RELEASE": "1.2.3"})
+    r = run(project="acme", extra_env={"LANGFUSE_RELEASE": "1.2.3"})
     assert all(res["langfuse.release"] == "1.2.3" for res in r["resources"])
 
 
@@ -104,11 +104,11 @@ def test_invalid_slug_warns_but_still_stamps():
 
 
 def test_preregistered_provider_warns_and_points_to_otel_resource_attributes():
-    r = run(project="eka", pre_register=True)
+    r = run(project="acme", pre_register=True)
     assert any("OTEL_RESOURCE_ATTRIBUTES" in w for w in r["warnings"])
 
 
-@pytest.mark.parametrize("value, expected", [("", None), ("  ", None), ("eka", "eka")])
+@pytest.mark.parametrize("value, expected", [("", None), ("  ", None), ("acme", "acme")])
 def test_get_project(monkeypatch, value, expected):
     from agentic_observability_sdk.tracer import get_project
     monkeypatch.setenv("LANGFUSE_PROJECT", value)
@@ -125,9 +125,9 @@ def test_record_usage_labels_datapoints_with_project(monkeypatch):
             calls.append(attrs)
 
     monkeypatch.setattr(metrics, "_get_counters", lambda: (FakeCounter(), FakeCounter()))
-    monkeypatch.setenv("LANGFUSE_PROJECT", "eka")
+    monkeypatch.setenv("LANGFUSE_PROJECT", "acme")
     metrics.record_usage("a", "m", 1, 2, 0.1)
-    assert [c["tl.project"] for c in calls] == ["eka", "eka", "eka"]
+    assert [c["tl.project"] for c in calls] == ["acme", "acme", "acme"]
 
     calls.clear()
     monkeypatch.delenv("LANGFUSE_PROJECT")

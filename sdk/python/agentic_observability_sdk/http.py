@@ -8,6 +8,12 @@
 * the request's trace: an incoming ``traceparent`` is restored only when the service trusts its callers
   (``trust_incoming_traceparent``: an API behind an agent, yes; an agent facing browsers, never). Otherwise
   the trace is whatever the handler chose (``@trace_agent``, ``trace_context``), read from ``request_scope``.
+  An untrusted caller's ``traceparent``, ``tracestate`` and ``baggage`` are taken out of the request, and the
+  app runs with no parent span, so a layer outside this one that restored them can't pass them on either.
+* FastAPI's own telemetry (FastAPI 0.165+) is switched off by ``install_middleware``: it starts every request's
+  span from the incoming ``traceparent`` before any middleware runs, so a browser would choose the turn's
+  trace; and it would add a trace per request and log and measure outside this SDK. The line above and the
+  handler's own trace cover a request.
   That trace is set as the ``traceparent`` **response header** and the line is written inside it.
 * a handler that raises: the line is written at ERROR **with the traceback, in the trace**. The error is
   passed on only if no response was sent yet; when the app's error middleware already answered 500, passing
@@ -25,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from contextlib import contextmanager
 from typing import Any, Iterable
 
 from . import request_scope
@@ -35,7 +42,29 @@ __all__ = ["RequestLogMiddleware", "instrument_httpx", "install_middleware"]
 log = logging.getLogger("agentic_observability_sdk.http")
 
 BODY_LIMIT = 8 * 1024
-DEFAULT_SKIP = ("/health", "/healthz", "/ready", "/metrics")
+DEFAULT_SKIP = ("/health", "/healthz", "/live", "/livez", "/ready", "/metrics")
+# What a caller could set a trace or its baggage with (W3C trace context and baggage).
+PROPAGATION_HEADERS = (b"traceparent", b"tracestate", b"baggage")
+
+
+@contextmanager
+def _no_parent():
+    """Within the block, new spans start a new trace, whatever an outer layer attached; the context's other
+    values stay."""
+    from opentelemetry import context, trace
+    token = context.attach(trace.set_span_in_context(trace.INVALID_SPAN))
+    try:
+        yield
+    finally:
+        context.detach(token)
+
+
+def _switch_off_fastapi_telemetry(app) -> None:
+    # FastAPI 0.165+: FastAPI(telemetry={...}) is read at each request from this dict, which its NativeTelemetry
+    # shares. It takes no public setter after construction. Older FastAPI hasn't got it.
+    config = getattr(app, "_telemetry", None)
+    if isinstance(config, dict) and "tracing" in config:
+        config.update(tracing=False, operation_spans=False, metrics=False, logs=False)
 
 
 def _caller(user_agent: str) -> str:
@@ -73,6 +102,9 @@ class RequestLogMiddleware:
 
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers") or []}
         incoming = {"traceparent": headers["traceparent"]} if self.trust and "traceparent" in headers else {}
+        if not self.trust:
+            # In place: the router writes the matched route into this scope, which the line reads.
+            scope["headers"] = [(k, v) for k, v in scope.get("headers") or [] if k.lower() not in PROPAGATION_HEADERS]
         want_bodies = log.isEnabledFor(logging.DEBUG)
         req_chunks: list[bytes] = []
         resp_chunks: list[bytes] = []
@@ -106,7 +138,7 @@ class RequestLogMiddleware:
 
         error: "BaseException | None" = None
         try:
-            with trace_context(incoming):
+            with trace_context(incoming) if self.trust else _no_parent():
                 await self.app(scope, receive_wrapper, send_wrapper)
         except BaseException as exc:          # noqa: BLE001  logged in the trace, then re-raised
             error = exc
@@ -154,6 +186,7 @@ def install_middleware(app, *, trust_incoming_traceparent: bool = False,
     the builder is wrapped instead of calling ``add_middleware`` (which a later ``add_middleware`` would wrap)."""
     if getattr(app, "_aos_request_log", False):
         return
+    _switch_off_fastapi_telemetry(app)
     build = app.build_middleware_stack
 
     def build_with_request_log():

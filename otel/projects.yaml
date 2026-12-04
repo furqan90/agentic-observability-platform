@@ -1,5 +1,6 @@
 # Langfuse project registry — the single list of projects the Collector can
-# route traces into. Agents select a project by stamping the `tl.project`
+# route traces into. This one is an example for a local stack: a deployment brings its own (ci/deploy.sh takes
+# <implementation folder>/projects.yaml in its place). Agents select a project by stamping the `tl.project`
 # resource attribute (SDK: set LANGFUSE_PROJECT=<slug>).
 #
 # After editing this file:
@@ -20,6 +21,9 @@
 #     endpoint          Optional per-project OTLP endpoint (e.g. a project that
 #                       lives on a different Langfuse instance during a migration).
 #     description       Free text, documentation only.
+#     feedback          Present (even empty): the project takes feedback through feedback-api, once
+#                       FEEDBACK_KEY_<SLUG> is set in otel/langfuse-projects.env. Empty means the default kinds
+#                       (user_feedback with reasons, rating 1-5). Settings: services/feedback-api/README.md.
 
 langfuse_endpoint: http://langfuse-web:3000/api/public/otel
 
@@ -31,11 +35,11 @@ projects:
     # single-project env var name so existing deployments need no change.
     auth_env: LANGFUSE_OTEL_AUTH
     description: Default project (bootstrap). Catch-all for unknown/missing tl.project.
+    feedback:
+      # Default kinds (user_feedback, rating). An app may attach these facts to a vote; anything else is refused.
+      context_keys: [duration_ms, agent_version]
 
-  agentic-coding-platform:
-    description: OpenCode + LiteLLM proxy (agentic-coding-platform repo)
-
-  # Example — uncomment, create the project in the Langfuse UI, put its keys in
-  # otel/langfuse-projects.env as LANGFUSE_OTEL_AUTH_EKA, then regenerate.
-  # eka:
-  #   description: EKA team agents
+  # Another project: uncomment, create the project in the Langfuse UI, put its keys in
+  # otel/langfuse-projects.env as LANGFUSE_OTEL_AUTH_CLIENT_ACME, then regenerate.
+  # client-acme:
+  #   description: Acme's support agents

@@ -91,7 +91,7 @@ def test_records_carry_trace_resource_extra_and_levels():
         handlers = [h for h in logging.getLogger().handlers if "LoggingHandler" in type(h).__name__]
         print(json.dumps({"recs": recs(mem), "trace_id": format(s.context.trace_id, "032x"),
                           "handlers": len(handlers)}))
-    """, {"OTEL_SERVICE_NAME": "svc-test", "DEPLOY_ENV": "vm", "LANGFUSE_PROJECT": "secp-pilot",
+    """, {"OTEL_SERVICE_NAME": "svc-test", "DEPLOY_ENV": "vm", "LANGFUSE_PROJECT": "acme-support",
           "HOST_NAME": "box-1", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:9"})
     recs = {r["body"]: r for r in out["recs"]}
     assert out["handlers"] == 1
@@ -103,7 +103,7 @@ def test_records_carry_trace_resource_extra_and_levels():
     assert any(k.startswith("code.") for k in done["attributes"])
     res = done["resource"]
     assert res["service.name"] == "svc-test" and res["deployment.environment"] == "vm"
-    assert res["tl.project"] == "secp-pilot" and res["host.name"] == "box-1"
+    assert res["tl.project"] == "acme-support" and res["host.name"] == "box-1"
     failed = recs["turn.failed"]
     assert failed["severity"] == "ERROR" and failed["trace_id"] == out["trace_id"]
     assert "ZeroDivisionError" in failed["attributes"]["exception.stacktrace"]
@@ -139,6 +139,7 @@ def test_queue_full_is_counted():
             def export(self, batch):
                 gate.wait(10); return LogRecordExportResult.SUCCESS
             def shutdown(self): gate.set()
+            def force_flush(self, timeout_millis=30000): return True   # abstract from OTel 1.45
         logs.init_logging(exporter=Stuck())
         for i in range(2048 + 600):
             logging.getLogger("svc").warning("burst %d", i)

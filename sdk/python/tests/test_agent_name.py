@@ -51,7 +51,7 @@ SCRIPT = textwrap.dedent("""
 """)
 
 
-@pytest.mark.parametrize("project", [None, "eka"])
+@pytest.mark.parametrize("project", [None, "acme"])
 def test_agent_name_is_on_root_spans_only(project):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE_", "OTEL_"))}
     env.update({

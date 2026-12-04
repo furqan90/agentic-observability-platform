@@ -21,7 +21,7 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24
+    image: clickhouse/clickhouse-server:24.10.2.80
     restart: unless-stopped
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
@@ -75,14 +75,15 @@ services:
       minio:
         condition: service_healthy
     # No shell in this image: call mc directly, the alias given as MC_HOST_local (so the keys must be
-    # URL-safe). "mb -p" is a no-op when the bucket exists.
+    # URL-safe). "mb -p" is a no-op when the bucket exists. The bundled MinIO's only: an outside S3 (S3_ENDPOINT)
+    # brings its own bucket.
     entrypoint: ["mc"]
     command: ["mb", "-p", "local/${LANGFUSE_S3_EVENT_UPLOAD_BUCKET}"]
     environment:
       MC_HOST_local: http://${LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID}:${LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY}@minio:9000
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:3
+    image: langfuse/langfuse-worker:3.178.0
     restart: unless-stopped
     depends_on:
       postgres:    { condition: service_healthy }
@@ -91,11 +92,17 @@ services:
       minio:       { condition: service_healthy }
     env_file: [../.env]
     environment:
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
+      # Addresses: settings (ci/settings.schema), the bundled services by default. Built here, so the .env holds
+      # only the credentials.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}
+      CLICKHOUSE_URL: http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_MIGRATION_URL: clickhouse://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_NATIVE_PORT:-9000}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
 
   langfuse-web:
-    image: langfuse/langfuse:3
+    image: langfuse/langfuse:3.178.0
     restart: unless-stopped
     depends_on:
       postgres:    { condition: service_healthy }
@@ -106,8 +113,14 @@ services:
       - "3000:3000"
     env_file: [../.env]
     environment:
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
+      # Addresses: settings (ci/settings.schema), the bundled services by default. Built here, so the .env holds
+      # only the credentials.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}
+      CLICKHOUSE_URL: http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_MIGRATION_URL: clickhouse://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_NATIVE_PORT:-9000}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
 
   otel-collector:
     # Pinned: routing config is validated against this version (docs/MULTI-PROJECT.md §6).
@@ -120,7 +133,7 @@ services:
         condition: service_completed_successfully
     volumes:
       - ../otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml
-      # The logs exporter's persistent queue (file_storage/queue): survives restarts and Loki outages.
+      # The exporters' persistent queues (file_storage/queue): survive restarts, and Loki and LangFuse outages.
       - otel_queue:/var/lib/otelcol/queue
     # Per-project Langfuse OTLP auth (LANGFUSE_OTEL_AUTH_<SLUG>) for every
     # non-default project in otel/projects.yaml. Optional: absent = default only.
@@ -137,8 +150,35 @@ services:
       - "127.0.0.1:4318:4318"   # OTLP HTTP
       - "127.0.0.1:8889:8889"   # Prometheus exporter (scraped by Prometheus)
 
+  # Feedback on any project's traces (services/feedback-api/README.md). Without FEEDBACK_KEY_<SLUG> it runs and
+  # refuses everyone. Its database, "feedback", is created on first start in the stack's Postgres.
+  # The image of this release, published by ci/release-image.sh on its tag; the release raises the version here.
+  # To run a checkout's own code instead, a folder's compose.override.yml gives it a build: and a local image name
+  # (services/feedback-api/README.md).
+  feedback-api:
+    image: ghcr.io/furqan90/feedback-api:1.0.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../otel/projects.yaml:/etc/feedback/projects.yaml:ro
+    ports:
+      - "${FEEDBACK_BIND:-127.0.0.1:8030}:8000"   # this machine only; its containers use host.docker.internal:8030
+    # The non-default projects' LangFuse credentials, and every project's feedback key (FEEDBACK_KEY_<SLUG>).
+    env_file:
+      - path: ../otel/langfuse-projects.env
+        required: false
+    environment:
+      FEEDBACK_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/feedback
+      LANGFUSE_OTEL_AUTH: ${LANGFUSE_OTEL_AUTH}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: feedback-api
+      DEPLOY_ENV: ${DEPLOY_ENV:-local}
+    mem_limit: 256m
+
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.12.0
     restart: unless-stopped
     volumes:
       - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
@@ -147,7 +187,7 @@ services:
       - "127.0.0.1:9090:9090"
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--storage.tsdb.retention.time=30d"
+      - "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_DAYS:-30}d"
       - "--web.enable-lifecycle"
 
   # One-shot: a fresh named volume is root-owned, and the Collector runs as 10001 (no writable directory in
@@ -164,13 +204,15 @@ services:
   loki:
     image: grafana/loki:3.7.10
     restart: unless-stopped
-    command: ["-config.file=/etc/loki/loki-config.yaml"]
+    command: ["-config.file=/etc/loki/loki-config.yaml", "-config.expand-env=true"]
+    environment:
+      LOKI_RETENTION_DAYS: ${LOKI_RETENTION_DAYS:-30}
     volumes:
       - ../loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
       - loki_data:/loki
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.0.2
     restart: unless-stopped
     depends_on:
       - prometheus
@@ -198,7 +240,7 @@ services:
   # On AKS in production:       DaemonSet (see Stage 2 k8s/ manifests)
   node-exporter:
     profiles: ["linux"]
-    image: prom/node-exporter:latest
+    image: prom/node-exporter:v1.9.1
     restart: unless-stopped
     command:
       - "--path.rootfs=/host"
@@ -211,7 +253,7 @@ services:
   # the Docker socket and works on Docker Desktop without privileged host mounts.
   cadvisor:
     profiles: ["linux"]
-    image: gcr.io/cadvisor/cadvisor:latest
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
     restart: unless-stopped
     privileged: true
     devices:
@@ -226,7 +268,7 @@ services:
   # Gives per-container CPU/memory metrics. No host-level CPU/mem (use Task Manager
   # for that on Windows). Activated by default (no profile gate).
   cadvisor-windows:
-    image: gcr.io/cadvisor/cadvisor:latest
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
     restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -235,13 +277,13 @@ services:
       - "--store_container_labels=false"
 
   postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:latest
+    image: prometheuscommunity/postgres-exporter:v0.19.1
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}?sslmode=disable"
 
 volumes:
   postgres_data:
