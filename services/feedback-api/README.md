@@ -17,7 +17,7 @@ Your application keeps its own buttons and its own `/feedback` route. Nothing el
 2. **Give it a key:** `openssl rand -hex 32`, set as `FEEDBACK_KEY_<SLUG>` where the service runs
    (`otel/langfuse-projects.env`, the default project's too). Two keys, separated by a
    comma, work at once while you rotate one.
-3. **Restart the service:** `docker compose up -d --build feedback-api`.
+3. **Restart the service:** `docker compose up -d feedback-api`.
 4. **On the application's server,** set `FEEDBACK_API_URL` and `FEEDBACK_KEY`, then:
 
 ```python
@@ -88,6 +88,17 @@ controls.
 - **Where it's reachable:** on the stack's network and, on a VM, the `telemetry` network, as `http://feedback-api:8000`.
   Locally also on `127.0.0.1:8030`. It isn't published further: put it behind the TLS ingress first.
 - **There is no rate limit yet.** A key holder can send as much as it likes.
+- **Its image:** `ghcr.io/furqan90/feedback-api:<version>`, public, published for every release tag by
+  `ci/release-image.sh` (Jenkins: `ci/Jenkinsfile.release`). The compose file names its own release's image.
+  To run a checkout's own code instead, as a development machine does, build it in the deploy folder's
+  `compose.override.yml`. The local image name keeps it from passing for a published one:
+
+  ```yaml
+  services:
+    feedback-api:
+      build: { context: .., dockerfile: services/feedback-api/Dockerfile }
+      image: feedback-api:local
+  ```
 
 ## Tests
 
