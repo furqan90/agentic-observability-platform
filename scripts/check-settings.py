@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 FILES = {"settings", "env", "projects", "built"}
-KINDS = {"path", "count", "name", "host", "bind", "url", "text", "secret"}
+KINDS = {"path", "count", "name", "host", "bind", "url", "text", "secret", "layout"}
 
 
 class Entry:
@@ -86,6 +86,9 @@ def kind_error(kind: str, value: str) -> str | None:
     elif kind == "bind":
         if not re.fullmatch(r"(([0-9.]+|\[[0-9a-fA-F:]+\]):)?[0-9]{1,5}", value) or not 0 < int(value.rsplit(":", 1)[-1]) < 65536:
             return "a port, or an address and a port (127.0.0.1:8030)"
+    elif kind == "layout":
+        if value not in {"local", "vm"}:
+            return "local or vm"
     elif kind == "url":
         if not re.fullmatch(r"https?://[^\s/]+(/\S*)?", value):
             return "an http:// or https:// address"
@@ -150,6 +153,11 @@ def check(schema: list[Entry], settings: dict[str, str], env: dict[str, str], pr
     obs, backup = resolved.get("OBS_DIR"), resolved.get("BACKUP_DIR")
     if obs and backup and (backup.rstrip("/") + "/").startswith(obs.rstrip("/") + "/"):
         errors.append("BACKUP_DIR can't be inside OBS_DIR")
+    # Their defaults are this machine's addresses, which a VM's users can't open.
+    if resolved.get("OBS_LAYOUT") == "vm":
+        for name in ("LANGFUSE_PUBLIC_URL", "GRAFANA_PUBLIC_URL"):
+            if not settings.get(name):
+                errors.append(f"settings.env: {name} is needed with OBS_LAYOUT=vm (the address people open)")
     return errors, sorted(set(notes)), resolved
 
 

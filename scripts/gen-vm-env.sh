@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Generate a VM's .env for the observability stack (docs/PLAN_vm_observability.md, V2).
+# Generate a VM's .env for the observability stack, and print the lines its folder's settings.env needs.
 #
 #   bash scripts/gen-vm-env.sh --admin-email you@company.com --host <address people open the UIs at> \
 #       --org-id <id> --org-name <name> --project <slug> [--out .env.vm]
 #
 # Every secret is fresh, and none is printed. Upload the file to Jenkins as the Secret file credential
 # "observability-vm-env", then keep it somewhere safe (it holds the LangFuse admin password and the project keys
-# the applications need) or delete it: Jenkins holds the copy that deploys.
+# the applications need) or delete it: Jenkins holds the copy that deploys. The printed settings (addresses, ports,
+# the shared network; no secrets) go into the folder's settings.env, with OBS_LAYOUT=vm.
 #
 # What it guarantees (each one a V1 finding):
 #   - LANGFUSE_OTEL_AUTH = base64("<public key>:<secret key>") of the bootstrap project, so the Collector's
@@ -63,13 +64,6 @@ umask 077
 cat > "$OUT" <<EOF
 # VM observability stack. Generated $(date -u +%Y-%m-%dT%H:%M:%SZ) by scripts/gen-vm-env.sh. Secret: never commit.
 
-# Where people open the UIs, and the shared network the applications join (docker-compose.vm.yml)
-LANGFUSE_PUBLIC_URL=$LF_URL
-GRAFANA_PUBLIC_URL=$GF_URL
-LANGFUSE_PORT=$LF_PORT
-GRAFANA_PORT=$GF_PORT
-TELEMETRY_NETWORK=$NET
-
 # LangFuse
 NEXTAUTH_URL=$LF_URL
 NEXTAUTH_SECRET=$(hex 32)
@@ -111,3 +105,7 @@ EOF
 
 echo "Wrote $OUT (mode 600). LangFuse admin: $EMAIL; project: $PROJECT. Secrets are in the file, not shown here."
 [ "$TEST" = 1 ] || echo "Next: upload it to Jenkins as the Secret file credential 'observability-vm-env'."
+echo
+echo "For the folder's settings.env (no secrets):"
+printf '%s\n' "OBS_LAYOUT=vm" "LANGFUSE_PUBLIC_URL=$LF_URL" "GRAFANA_PUBLIC_URL=$GF_URL" \
+    "LANGFUSE_PORT=$LF_PORT" "GRAFANA_PORT=$GF_PORT" "TELEMETRY_NETWORK=$NET"
