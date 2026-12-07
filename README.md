@@ -51,7 +51,7 @@ Each deployment is a folder, kept in its own repository, beside a checkout of a 
 
 | In the folder | |
 |---|---|
-| `settings.env` | required: where and how to deploy (`OBS_DIR`, `OBS_PROJECT`, `BACKUP_DIR`, ports, retention, outside databases). No secrets |
+| `settings.env` | required: where and how to deploy (`OBS_DIR`, `OBS_PROJECT`, `BACKUP_DIR`, ports, retention, outside databases; `OBS_LAYOUT=vm` for one VM shared with its applications). No secrets |
 | `projects.yaml` | required: the LangFuse projects traces are routed to |
 | `compose.override.yml` | optional: a last Compose file on top |
 | `dashboards/*.json` | optional: the deployment's own Grafana dashboards |

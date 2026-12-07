@@ -69,8 +69,9 @@ rm -rf "$STAGE/chk"
 setting() { printf '%s\n' "$resolved" | { grep "^$1=" || true; } | cut -d= -f2-; }
 OBS_DIR=$(setting OBS_DIR); OBS_PROJECT=$(setting OBS_PROJECT); BACKUP_DIR=$(setting BACKUP_DIR)
 BACKUP_KEEP=$(setting BACKUP_KEEP); OBS_PROFILE=$(setting OBS_PROFILE)
+OBS_LAYOUT=$(setting OBS_LAYOUT); TELEMETRY_NETWORK=$(setting TELEMETRY_NETWORK)
 NET=${OBS_PROJECT}_default
-echo "ok: project $OBS_PROJECT in $OBS_DIR"
+echo "ok: project $OBS_PROJECT in $OBS_DIR, layout $OBS_LAYOUT"
 
 # OBS_PROJECT names the volumes. A stack that changes it would start empty next to the old one, which still holds
 # the ports, and "up" would fail half way, with the empty volumes made. A rename copies the volumes first.
@@ -83,7 +84,10 @@ deployed=$(docker run --rm -v "$(dirname "$OBS_DIR"):/p:ro" "$ALPINE" sh -c "tai
 if [ -n "$deployed" ] && ! docker volume inspect "${OBS_PROJECT}_postgres_data" >/dev/null 2>&1; then
     die "$OBS_DIR was deployed before ($deployed), but project '$OBS_PROJECT' has no volumes: it would start empty. Copy the old project's volumes to ${OBS_PROJECT}_* first; for a deliberate fresh start, delete $OBS_DIR/.deployed"
 fi
-if [ -n "$deployed" ]; then echo "ok: last deployed $deployed; ${OBS_PROJECT}'s volumes are there"; else echo "ok: first install"; fi
+if [ -n "$deployed" ]; then echo "ok: last deployed $deployed; ${OBS_PROJECT}'s volumes are there"
+elif docker volume inspect "${OBS_PROJECT}_postgres_data" >/dev/null 2>&1; then
+    echo "ok: first deploy with this script; ${OBS_PROJECT}'s volumes are there and are kept"
+else echo "ok: first install"; fi
 
 step "Bundle"
 BUNDLE="docker-compose otel clickhouse prometheus grafana loki scripts sdk services"
@@ -96,6 +100,7 @@ cp "$IMPL_DIR/projects.yaml" "$STAGE/b/otel/projects.yaml"
 # Checked with the projects below: the generator refuses a rule that removes, clashes or fails its own examples.
 [ ! -f "$IMPL_DIR/redaction.extra.json" ] || cp "$IMPL_DIR/redaction.extra.json" "$STAGE/b/otel/redaction.extra.json"
 FILES="-f docker-compose/docker-compose.yml"
+[ "$OBS_LAYOUT" != vm ] || FILES="$FILES -f docker-compose/docker-compose.vm.yml"
 if [ -f "$IMPL_DIR/compose.override.yml" ]; then
     cp "$IMPL_DIR/compose.override.yml" "$STAGE/b/docker-compose/implementation.yml"
     FILES="$FILES -f docker-compose/implementation.yml"
@@ -187,10 +192,10 @@ else
     echo "first install: nothing to back up"
 fi
 
-answers() {   # <name> <url>: within 5 minutes
+answers() {   # <name> <url> [network]: within 5 minutes
     local i
     for i in $(seq 1 60); do
-        docker run --rm --network "$NET" "$CURL" -fsS -m 5 -o /dev/null "$2" 2>/dev/null && { echo "$1: ok"; return 0; }
+        docker run --rm --network "${3:-$NET}" "$CURL" -fsS -m 5 -o /dev/null "$2" 2>/dev/null && { echo "$1: ok"; return 0; }
         sleep 5
     done
     die "$1 didn't answer within 5 minutes"
@@ -215,6 +220,11 @@ compose() {
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$OBS_DIR:$OBS_DIR" -w "$OBS_DIR" "$CLI_IMAGE" \
         docker compose -p "$OBS_PROJECT" $FILES $ENVS $PROFILE "$@"
 }
+
+if [ "$OBS_LAYOUT" = vm ]; then
+    step "Network $TELEMETRY_NETWORK (shared with the applications)"
+    docker network inspect "$TELEMETRY_NETWORK" >/dev/null 2>&1 && echo "exists" || docker network create "$TELEMETRY_NETWORK"
+fi
 
 step "Pull and build"
 compose pull -q --ignore-buildable
@@ -265,6 +275,15 @@ answers LangFuse http://langfuse-web:3000/api/public/health
 answers Loki http://loki:3100/ready
 answers Grafana http://grafana:3000/api/health
 answers feedback-api http://feedback-api:8000/health
+if [ "$OBS_LAYOUT" = vm ]; then
+    # What the applications reach. The Collector has no health page: any HTTP answer will do.
+    answers "LangFuse on $TELEMETRY_NETWORK" http://langfuse-web:3000/api/public/health "$TELEMETRY_NETWORK"
+    answers "feedback-api on $TELEMETRY_NETWORK" http://feedback-api:8000/health "$TELEMETRY_NETWORK"
+    code=$(docker run --rm --network "$TELEMETRY_NETWORK" "$CURL" -s -m 5 -o /dev/null -w "%{http_code}" \
+        http://otel-collector:4318/v1/traces || true)
+    [ "$code" != 000 ] || die "the Collector doesn't answer on $TELEMETRY_NETWORK"
+    echo "Collector on $TELEMETRY_NETWORK: ok ($code)"
+fi
 check_auths || die "LangFuse refused a credential"
 
 step "Smoke: a trace through the Collector into LangFuse"
