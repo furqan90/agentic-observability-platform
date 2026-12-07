@@ -19,6 +19,7 @@ _spec.loader.exec_module(checkset)
 
 SCHEMA = checkset.load_schema(ROOT / "ci" / "settings.schema")
 COMPOSE = (ROOT / "docker-compose" / "docker-compose.yml").read_text(encoding="utf-8")
+COMPOSE_VM = (ROOT / "docker-compose" / "docker-compose.vm.yml").read_text(encoding="utf-8")
 
 SETTINGS = """# a folder's settings
 OBS_DIR=/srv/obs/stack
@@ -132,17 +133,20 @@ def test_quotes_and_windows_line_endings_are_read_as_compose_does(tmp_path, caps
 
 # ── The schema against the compose file ────────────────────────────────────────────────────────────────────────────
 
-def _compose_vars():
-    return {m[0]: (m[2] if m[1] else None) for m in re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}", COMPOSE)}
+def _compose_vars(text=COMPOSE):
+    return {m[0]: (m[2] if m[1] else None) for m in re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}", text)}
 
 
-def test_every_name_the_compose_file_reads_is_in_the_schema():
+@pytest.mark.parametrize("text", [COMPOSE, COMPOSE_VM], ids=["base", "vm"])
+def test_every_name_the_compose_file_reads_is_in_the_schema(text):
     known = lambda n: any(e.matches(n) for e in SCHEMA)
-    assert [n for n in _compose_vars() if not known(n)] == []
+    names = set(_compose_vars(text)) | set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*):\?", text))
+    assert [n for n in names if not known(n)] == []
 
 
-def test_the_schemas_defaults_are_the_compose_files():
-    for name, default in _compose_vars().items():
+@pytest.mark.parametrize("text", [COMPOSE, COMPOSE_VM], ids=["base", "vm"])
+def test_the_schemas_defaults_are_the_compose_files(text):
+    for name, default in _compose_vars(text).items():
         e = next(e for e in SCHEMA if e.matches(name))
         if e.file == "settings":
             assert e.default == default, name
@@ -194,3 +198,30 @@ def test_outside_data_services_are_settings(tmp_path, capsys):
     assert checkset.main(run(tmp_path, settings=SETTINGS + outside)) == 0
     out = capsys.readouterr().out
     assert "POSTGRES_PORT=6432" in out and "CLICKHOUSE_HTTP_PORT=8123" in out and "REDIS_PORT=6379" in out
+
+
+VM = "OBS_LAYOUT=vm\nLANGFUSE_PUBLIC_URL=http://vm.example:3000\nGRAFANA_PUBLIC_URL=http://vm.example:3001\n"
+
+
+def test_the_vm_layout_passes_with_its_addresses(tmp_path, capsys):
+    assert checkset.main(run(tmp_path, settings=SETTINGS + VM + "OBS_PROFILE=linux\n")) == 0
+    out = capsys.readouterr().out
+    assert "OBS_LAYOUT=vm" in out and "TELEMETRY_NETWORK=telemetry" in out and "LANGFUSE_PORT=3000" in out
+
+
+@pytest.mark.parametrize("name", ["LANGFUSE_PUBLIC_URL", "GRAFANA_PUBLIC_URL"])
+def test_the_vm_layout_needs_both_public_addresses(tmp_path, capsys, name):
+    settings = SETTINGS + "".join(l + "\n" for l in VM.splitlines() if not l.startswith(name))
+    assert checkset.main(run(tmp_path, settings=settings)) == 1
+    assert f"{name} is needed with OBS_LAYOUT=vm" in capsys.readouterr().err
+
+
+def test_an_unknown_layout_is_refused(tmp_path, capsys):
+    assert checkset.main(run(tmp_path, settings=SETTINGS + "OBS_LAYOUT=cloud\n")) == 1
+    assert "OBS_LAYOUT: local or vm" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["LANGFUSE_PUBLIC_URL", "GRAFANA_PUBLIC_URL", "LANGFUSE_PORT", "GRAFANA_PORT", "TELEMETRY_NETWORK"])
+def test_an_old_vm_env_line_is_refused_as_a_setting(tmp_path, capsys, name):
+    assert checkset.main(run(tmp_path, env=ENV + f"{name}=3000\n")) == 1
+    assert f".env: {name} is a setting: put it in settings.env" in capsys.readouterr().err

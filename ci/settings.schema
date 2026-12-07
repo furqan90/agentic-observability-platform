@@ -20,6 +20,7 @@
 #           bind      a port, or an address and a port, as in Compose's "ports"
 #           url       http:// or https://
 #           text      anything
+#           layout    local (ports on this machine) or vm (docker-compose.vm.yml: one VM, applications on a shared network)
 #           secret    anything; never printed
 #
 # name                                       file      need      default                 kind    what
@@ -31,6 +32,11 @@ OBS_PROFILE                                  settings  optional  -              
 DEPLOY_ENV                                   settings  optional  local                   name    deployment.environment on the platform's own telemetry (feedback-api)
 FEEDBACK_BIND                                settings  optional  127.0.0.1:8030          bind    where feedback-api listens on the host
 LANGFUSE_PUBLIC_URL                          settings  optional  http://localhost:3000   url     LangFuse as a browser reaches it: Grafana's "Open in LangFuse" links
+GRAFANA_PUBLIC_URL                           settings  optional  http://localhost:3001   url     Grafana as a browser reaches it (its links and redirects)
+OBS_LAYOUT                                   settings  optional  local                   layout  vm: memory caps, only LangFuse and Grafana published, the Collector, LangFuse and feedback-api on TELEMETRY_NETWORK. Needs LANGFUSE_PUBLIC_URL and GRAFANA_PUBLIC_URL
+LANGFUSE_PORT                                settings  optional  3000                    bind    vm layout: where LangFuse is published
+GRAFANA_PORT                                 settings  optional  3001                    bind    vm layout: where Grafana is published
+TELEMETRY_NETWORK                            settings  optional  telemetry               name    vm layout: the Docker network the applications share with the stack; made if missing
 LOKI_RETENTION_DAYS                          settings  optional  30                      count   days Loki keeps logs
 PROMETHEUS_RETENTION_DAYS                    settings  optional  30                      count   days Prometheus keeps metrics
 # Where the data services are: the bundled ones by default (they still start). Credentials stay in the .env.

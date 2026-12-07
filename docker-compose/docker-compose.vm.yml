@@ -1,12 +1,5 @@
-# Single-VM overlay (docs/PLAN_vm_observability.md). Layered on docker-compose.yml, run on the VM itself:
-#
-#   cd /opt/observability
-#   C="docker compose -p obs -f docker-compose/docker-compose.yml -f docker-compose/docker-compose.vm.yml --env-file .env --profile linux"
-#   $C run --rm minio-init                                      # bucket (starts minio first)
-#   $C up -d --wait $($C config --services | grep -vx minio-init)
-#
-# minio-init is run on its own because "up --wait" counts a one-shot container's exit as a failure
-# (exit 1 even when it exited 0; Compose v5.7.0, checked 2026-11-25).
+# Single-VM overlay, layered on docker-compose.yml. ci/deploy.sh adds it when a folder's settings.env has
+# OBS_LAYOUT=vm (with OBS_PROFILE=linux for the host exporters).
 #
 # What it changes for the VM:
 #   - memory caps, so the stack can't starve the applications on the same 12 GB VM;
@@ -20,11 +13,11 @@
 # The repo's layout is kept under /opt/observability, so the base file's relative bind mounts
 # (../otel, ../clickhouse, ../prometheus, ../grafana, ../.env) resolve unchanged.
 #
-# Variables (from --env-file):
-#   LANGFUSE_PUBLIC_URL  the URL people open LangFuse at (NEXTAUTH_URL)   required
-#   GRAFANA_PUBLIC_URL   Grafana's root URL                                required
+# Settings (ci/settings.schema):
+#   LANGFUSE_PUBLIC_URL  the URL people open LangFuse at (NEXTAUTH_URL)   required with this layout
+#   GRAFANA_PUBLIC_URL   Grafana's root URL                                required with this layout
 #   LANGFUSE_PORT / GRAFANA_PORT   published ports                         default 3000 / 3001
-#   TELEMETRY_NETWORK    the shared external network                       default telemetry
+#   TELEMETRY_NETWORK    the shared network, made by the deploy           default telemetry
 
 services:
   postgres:
@@ -89,8 +82,6 @@ services:
   # Reached by apps on the "telemetry" network as http://feedback-api:8000. Not published.
   feedback-api:
     ports: !reset []
-    environment:
-      DEPLOY_ENV: vm
     networks: [default, telemetry]
 
   prometheus:
@@ -110,8 +101,6 @@ services:
     mem_limit: 384m
     ports: !override
       - "${GRAFANA_PORT:-3001}:3000"
-    environment:
-      GF_SERVER_ROOT_URL: ${GRAFANA_PUBLIC_URL:?the URL people open Grafana at}
 
   node-exporter:
     image: prom/node-exporter:v1.9.1

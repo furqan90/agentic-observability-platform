@@ -3,6 +3,31 @@
 Each release is a tag `vX.Y.Z` of this repository; its feedback-api image is `ghcr.io/furqan90/feedback-api:X.Y.Z`.
 The Python SDK has its own version, given with each release.
 
+## Unreleased (1.1.0)
+
+### Added
+
+- **The single-VM layout in `ci/deploy.sh`:** `OBS_LAYOUT=vm` adds `docker-compose.vm.yml` (memory caps, only LangFuse
+  and Grafana published, the Collector, LangFuse and feedback-api on a network shared with the applications). New
+  settings: `OBS_LAYOUT`, `LANGFUSE_PORT`, `GRAFANA_PORT`, `TELEMETRY_NETWORK`, and `GRAFANA_PUBLIC_URL` (any layout).
+  With `vm`, `LANGFUSE_PUBLIC_URL` and `GRAFANA_PUBLIC_URL` are required. The deploy makes the shared network if it's
+  missing, and checks that LangFuse, the Collector and feedback-api answer on it.
+- A stack first deployed by `ci/vm-deploy.sh` is taken over with its volumes: the deploy says so, and keeps them.
+
+### Changed
+
+- `scripts/gen-vm-env.sh` writes only the `.env`, and prints the lines for the folder's `settings.env`.
+- `docker-compose.vm.yml` no longer fixes feedback-api's `DEPLOY_ENV`: it's the setting, as in any layout.
+
+### Moving a VM from `ci/vm-deploy.sh`
+
+- Make its folder: `settings.env` with `OBS_DIR` and `OBS_PROJECT` as the VM has them (`/opt/observability`, `obs`
+  by default), `OBS_LAYOUT=vm`, `OBS_PROFILE=linux`, and these lines **moved out of the `.env`:** `LANGFUSE_PUBLIC_URL`,
+  `GRAFANA_PUBLIC_URL`, `LANGFUSE_PORT`, `GRAFANA_PORT`, `TELEMETRY_NETWORK`.
+- **Remove from the `.env`:** `DATABASE_URL`, `CLICKHOUSE_URL`, `CLICKHOUSE_MIGRATION_URL`, `REDIS_HOST`, `REDIS_PORT`,
+  `LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT`.
+- Run it with `CHECK_ONLY=1` first: it names any line still in the wrong place, and changes nothing.
+
 ## 1.0.0 — 2026-12-04
 
 The first release, under the MIT licence. SDK 0.7.0.
