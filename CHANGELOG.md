@@ -3,6 +3,24 @@
 Each release is a tag `vX.Y.Z` of this repository; its feedback-api image is `ghcr.io/furqan90/feedback-api:X.Y.Z`.
 The Python SDK has its own version, given with each release.
 
+## 1.2.0 — 2026-12-07
+
+The old single-VM deploy goes; a subnet change is applied. SDK 0.7.0, unchanged; feedback-api unchanged, published
+as `ghcr.io/furqan90/feedback-api:1.2.0`.
+
+### Removed
+
+- `ci/vm-deploy.sh` and `ci/Jenkinsfile.vm`: a single VM deploys with `ci/deploy.sh` and `OBS_LAYOUT=vm` (1.1.0). A VM
+  still on them moves as 1.1.0 describes.
+
+### Fixed
+
+- `ci/deploy.sh` applies a changed subnet (a folder's `compose.override.yml` pinning the stack's network). Compose
+  skipped it while the stopped one-shot `*-init` containers held the network, and its own rebuild drops the
+  containers' service names, so they can't find each other. The deploy now stops the stack and starts it again
+  (volumes kept) when the pinned subnet differs from the network's. Any other network change stops the deploy
+  instead of being skipped.
+
 ## 1.1.0 — 2026-12-07
 
 The single-VM layout in `ci/deploy.sh`. SDK 0.7.0, unchanged; feedback-api unchanged, published as

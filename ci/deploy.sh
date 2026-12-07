@@ -17,7 +17,6 @@
 # ci/settings.schema lists every name these files may hold: its file, whether it's required, its default.
 #
 # Nothing running is touched before "Backup", and nothing is replaced before "Copy".
-# ci/vm-deploy.sh is the older single-VM script, until that VM moves to this one.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows would rewrite the Docker host's paths
 
@@ -232,10 +231,21 @@ compose pull -q --ignore-buildable
 compose build -q
 
 step "Up"
+# A changed subnet (compose.override.yml) needs the stack's network made again. Compose's own way, in "up", drops
+# the containers' service names from it, so they can no longer find each other (seen 2026-12-07). Stopping the stack
+# and starting it again keeps them: "down" keeps the volumes.
+want=$(compose config | sed -n 's/^[ -]*subnet: *//p' | tr -d "\"'" | sort | xargs)
+have=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$NET" 2>/dev/null | xargs || true)
+if [ -n "$want" ] && [ -n "$have" ] && [ "$want" != "$have" ]; then
+    echo "network $NET: $have -> $want; the stack stops and starts again (volumes kept)"
+    compose down
+fi
 compose run --rm minio-init
 # One-shot *-init services are left out: "up --wait" counts a listed one-shot's exit as a failure.
 services=$(compose config --services | grep -v -- '-init$' | tr '\n' ' ')
-compose up -d --wait --wait-timeout 600 $services
+compose up -d --wait --wait-timeout 600 $services 2>&1 | tee "$STAGE/up.txt"
+# Any other network change: Compose skips it with only a warning. Stop rather than run on the old network.
+! grep -q 'not recreated' "$STAGE/up.txt" || die "Compose didn't apply a network change (above): stop the stack, then deploy"
 
 step "Restart services whose config files changed"
 # Compose recreates a container when its definition changes, not when a mounted file does. One that was just created

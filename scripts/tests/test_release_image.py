@@ -26,9 +26,8 @@ def test_compose_pulls_a_released_feedback_api_and_never_builds_it():
     assert re.search(r"^    image: ghcr\.io/[a-z0-9-]+/feedback-api:[0-9]+\.[0-9]+\.[0-9]+$", SERVICE, flags=re.M)
 
 
-def test_the_deploy_scripts_build_nothing_by_name():
-    for script in ("deploy.sh", "vm-deploy.sh"):
-        assert "build -q feedback-api" not in (ROOT / "ci" / script).read_text(encoding="utf-8"), script
+def test_the_deploy_script_builds_nothing_by_name():
+    assert "build -q feedback-api" not in (ROOT / "ci" / "deploy.sh").read_text(encoding="utf-8")
 
 
 def _repo(tmp_path, compose_text, tag):

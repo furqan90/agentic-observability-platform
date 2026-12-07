@@ -58,7 +58,7 @@ Each deployment is a folder, kept in its own repository, beside a checkout of a 
 | `redaction.extra.json` | optional: log redaction rules after the platform's |
 
 ```bash
-git clone --branch v1.1.0 https://github.com/furqan90/agentic-observability-platform.git platform
+git clone --branch v1.2.0 https://github.com/furqan90/agentic-observability-platform.git platform
 cd platform
 IMPL_DIR=../my-deployment ENV_FILE=/secrets/.env PROJECTS_ENV_FILE=/secrets/projects.env CHECK_ONLY=1 bash ci/deploy.sh
 ```
@@ -71,7 +71,7 @@ until every service is healthy. Secrets stay in the `.env` and the projects env 
 ## Instrument an application
 
 ```bash
-pip install "agentic-observability-sdk @ git+https://github.com/furqan90/agentic-observability-platform.git@v1.1.0#subdirectory=sdk/python"
+pip install "agentic-observability-sdk @ git+https://github.com/furqan90/agentic-observability-platform.git@v1.2.0#subdirectory=sdk/python"
 ```
 
 ```python
