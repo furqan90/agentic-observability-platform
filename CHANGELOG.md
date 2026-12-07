@@ -3,7 +3,10 @@
 Each release is a tag `vX.Y.Z` of this repository; its feedback-api image is `ghcr.io/furqan90/feedback-api:X.Y.Z`.
 The Python SDK has its own version, given with each release.
 
-## Unreleased (1.2.0)
+## 1.2.0 — 2026-12-07
+
+The old single-VM deploy goes; a subnet change is applied. SDK 0.7.0, unchanged; feedback-api unchanged, published
+as `ghcr.io/furqan90/feedback-api:1.2.0`.
 
 ### Removed
 
