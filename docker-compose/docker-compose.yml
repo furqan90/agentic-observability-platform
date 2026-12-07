@@ -156,7 +156,7 @@ services:
   # To run a checkout's own code instead, a folder's compose.override.yml gives it a build: and a local image name
   # (services/feedback-api/README.md).
   feedback-api:
-    image: ghcr.io/furqan90/feedback-api:1.0.0
+    image: ghcr.io/furqan90/feedback-api:1.1.0
     restart: unless-stopped
     depends_on:
       postgres:
