@@ -232,10 +232,16 @@ compose pull -q --ignore-buildable
 compose build -q
 
 step "Up"
+# One-shot *-init services are left out of "up": "up --wait" counts a listed one-shot's exit as a failure. Their
+# stopped containers would still hold the network, and Compose then skips a changed network (a subnet, say) with only
+# a warning. They have done their work, and are made again when needed: removed first.
+inits=$(compose config --services | grep -- '-init$' | tr '\n' ' ')
+[ -n "$inits" ] || die "no *-init services: 'rm' without names would remove every container"
+compose rm -f -s $inits
 compose run --rm minio-init
-# One-shot *-init services are left out: "up --wait" counts a listed one-shot's exit as a failure.
 services=$(compose config --services | grep -v -- '-init$' | tr '\n' ' ')
-compose up -d --wait --wait-timeout 600 $services
+compose up -d --wait --wait-timeout 600 $services 2>&1 | tee "$STAGE/up.txt"
+! grep -q 'not recreated' "$STAGE/up.txt" || die "Compose didn't apply a network change (above)"
 
 step "Restart services whose config files changed"
 # Compose recreates a container when its definition changes, not when a mounted file does. One that was just created
