@@ -17,6 +17,17 @@ The Python SDK has its own version, given with each release.
   input or output may still be recorded once the application has chosen what goes. It replaces calling LangFuse's
   `update_current_span()` from application code. Best-effort: returns False, never raises, when no step is open.
   `None` leaves that one as it is.
+- SDK: `record_llm_call(model, input_tokens, output_tokens, *, cost_usd=, cache_read_tokens=, cache_write_tokens=,
+  agent=, provider=, duration_s=, name=)` records an LLM call no wrapper covers (a CLI such as `claude -p`, plain
+  HTTP): a child span of the current step with OpenTelemetry's `gen_ai.*` attributes, which LangFuse shows as a
+  generation with model, tokens and cost, plus Grafana's counters. A child span because LangFuse ignores `gen_ai.*`
+  on a span its decorator opened. Token counts don't overlap (Anthropic's form); the span carries their sum as
+  OpenTelemetry defines it. A given cost goes in LangFuse's own cost field (OpenTelemetry has none); without one
+  LangFuse prices the call itself. Never raises.
+- SDK: `record_usage(..., cost_usd=None)` records tokens only, instead of failing to add a cost.
+- `scripts/check_llm_call_in_langfuse.py`: sends a `record_llm_call()` trace straight to a LangFuse project, checks it
+  shows as exactly one generation per call with the right model, tokens and cost, and deletes it. Run it whenever the
+  SDK's `langfuse` pin moves or LangFuse is upgraded.
 - SDK: `setup(replace_handlers=False)` keeps the root logger's existing handlers and only adds the SDK's, for a
   service with its own log files. Kept handlers get none of the SDK's filters (their output is unchanged, not
   redacted), and Celery's start-up keeps them too. The default still replaces them.

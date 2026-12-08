@@ -332,6 +332,54 @@ def _set_current_io(input, output) -> bool:
     return True
 
 
+# ── An LLM call the SDK doesn't wrap (SDK 0.8.0) ────────────────────────────────────────────────────────────────
+# LangFuse's own field for a cost the caller already knows. OpenTelemetry has no cost attribute; without this
+# LangFuse prices the call from its own table (only for models it knows). Remove when LangFuse reads a standard one.
+_LANGFUSE_COST = "langfuse.observation.cost_details"
+
+
+def _record_llm_span(*, model: str, provider: "str | None", input_total: int, output_tokens: int,
+                     cache_read_tokens: int, cache_write_tokens: int, cost_usd: "float | None",
+                     duration_s: "float | None", name: "str | None") -> bool:
+    """The span part of ``record_llm_call()``: a CHILD span of the current step, carrying OpenTelemetry's
+    ``gen_ai.*`` attributes, which LangFuse turns into a generation (model, usage, cost).
+
+    A child, not the current span: LangFuse ignores ``gen_ai.*`` on a span its ``observe()`` opened (the SDK's
+    decorators), and setting the type afterwards doesn't change it (spike on LangFuse 3.178, 2026-12-08).
+    ``input_total`` includes cached tokens, as OpenTelemetry defines ``gen_ai.usage.input_tokens``: LangFuse
+    subtracts the cache counts from it. False, recording nothing, when no step is open.
+    """
+    import json
+    import time
+
+    from opentelemetry import trace as otel_trace
+
+    if not otel_trace.get_current_span().is_recording():
+        return False
+    attrs = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.request.model": model,
+        "gen_ai.response.model": model,
+        "gen_ai.usage.input_tokens": input_total,
+        "gen_ai.usage.output_tokens": output_tokens,
+    }
+    if provider:
+        attrs["gen_ai.provider.name"] = provider
+        attrs["gen_ai.system"] = provider          # the older name, which CONTRACT.md lists
+    if cache_read_tokens:
+        attrs["gen_ai.usage.cache_read.input_tokens"] = cache_read_tokens
+    if cache_write_tokens:
+        attrs["gen_ai.usage.cache_creation.input_tokens"] = cache_write_tokens
+    if cost_usd is not None:
+        attrs[_LANGFUSE_COST] = json.dumps({"total": cost_usd})
+    end = time.time_ns()
+    start = end - int(duration_s * 1e9) if duration_s else end
+    span = otel_trace.get_tracer("agentic_observability_sdk").start_span(
+        name or f"chat {model}", start_time=start, attributes=attrs)
+    span.end(end_time=end)
+    return True
+
+
 # Re-export langfuse helpers so decorators.py never imports langfuse directly.
 # This keeps the "one langfuse import file" rule intact.
 _observe = observe

@@ -537,6 +537,56 @@ def run(messages: list) -> str:
 
 ---
 
+### 4g. An LLM call the SDK doesn't wrap (SDK 0.8.0)
+
+A model called through a CLI (`claude -p`), plain HTTP or a client none of the above instruments leaves no
+generation in LangFuse: the step shows, but no model, tokens or cost. Record the call yourself with
+`record_llm_call()`, inside the traced step, after the call returns:
+
+```python
+import json, subprocess, time
+from agentic_observability_sdk import record_llm_call, trace_tool
+
+MODEL = "claude-sonnet-4-5"
+
+@trace_tool(name="generate", capture_input=False)
+def generate(prompt: str) -> str:
+    started = time.monotonic()
+    proc = subprocess.run(["claude", "-p", "--output-format", "json", "--model", MODEL],
+                          input=prompt, capture_output=True, text=True, check=True)
+    result = json.loads(proc.stdout)
+    usage = result.get("usage") or {}
+    record_llm_call(
+        MODEL,
+        usage.get("input_tokens", 0),
+        usage.get("output_tokens", 0),
+        cost_usd=result.get("total_cost_usd"),
+        cache_read_tokens=usage.get("cache_read_input_tokens", 0),
+        cache_write_tokens=usage.get("cache_creation_input_tokens", 0),
+        provider="anthropic",
+        duration_s=time.monotonic() - started,
+    )
+    return result["result"]
+```
+
+What it records:
+
+- **In LangFuse:** a generation named `chat <model>` under the step, with the model, tokens (cache reads and writes
+  shown apart) and cost. Without `cost_usd`, LangFuse prices the call from its own price table, and only for models
+  it knows. `duration_s` makes the generation as long as the call was. The step itself stays a span.
+- **In Grafana:** the token and cost counters, as `record_usage()` records them, with cache tokens counted as input.
+  Without `cost_usd`, tokens only: an unknown cost isn't recorded as zero.
+
+**Token counts don't overlap.** Pass them as Anthropic's API and the Claude CLI report them: `input_tokens` is the
+input neither read from nor written to the cache, and the cache counts come on top. OpenAI's `prompt_tokens` already
+includes its cached tokens: pass `prompt_tokens - cached_tokens` as `input_tokens` and the cached count as
+`cache_read_tokens`.
+
+It never raises. It returns `False` outside a traced step (the Grafana counters are still recorded) and when a value
+isn't a non-negative number (then nothing is recorded).
+
+---
+
 ### Framework integration summary
 
 | Your agent uses | Function to add | Install extra |
@@ -544,6 +594,7 @@ def run(messages: list) -> str:
 | **LangChain / LangGraph** | `get_langchain_handler()` → pass as callback | `[langchain]` |
 | **OpenAI SDK directly** | `get_openai_client()` → replaces `openai.OpenAI()` | `[openai]` |
 | **Anthropic SDK directly** | `get_anthropic_client()` → instruments native SDK via OpenInference | `[anthropic]` |
+| **A CLI, plain HTTP, any other client** | `record_llm_call()` inside a `@trace_tool` step (4g) | — |
 | **Any other framework** | `@trace_tool` with messages as args | — |
 
 All three are optional — the core SDK (`@trace_agent`, `@trace_tool`, `record_usage`)
