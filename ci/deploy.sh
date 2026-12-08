@@ -205,11 +205,20 @@ before=$(ids)
 
 step "Copy to $OBS_DIR"
 # In place, never 'rm -rf' first: running containers have these folders mounted, and would be left with the
-# deleted ones. Files that are no longer in the bundle go.
+# deleted ones. Nor is a file replaced: a container that mounts a single file keeps the old one, and on Docker Desktop
+# loses it altogether (it reads as missing, so a service that reloads its config drops it; seen 2026-12-07). A file
+# that changed is written into the existing one; one that didn't is left alone. Files no longer in the bundle go.
 (cd "$STAGE/b" && find $BUNDLE -type f | sort) > "$STAGE/files.txt"
 cp "$STAGE/files.txt" "$STAGE/b/.files"
 tar -C "$STAGE/b" -cf - . | docker run --rm -i -e BUNDLE="$BUNDLE" -v "$OBS_DIR:/obs" "$ALPINE" sh -c '
-    set -e; cd /obs; tar -xf -
+    set -e; mkdir /tmp/new; tar -xf - -C /tmp/new; cd /tmp/new
+    find . -type f | sed "s|^\./||" | sort > /tmp/all
+    while read -r f; do
+        if [ ! -e "/obs/$f" ]; then mkdir -p "$(dirname "/obs/$f")"; cp "$f" "/obs/$f"; echo "$f" >> /tmp/written
+        elif ! cmp -s "$f" "/obs/$f"; then cat "$f" > "/obs/$f"; echo "$f" >> /tmp/written; fi
+    done < /tmp/all
+    echo "written: $(cat /tmp/written 2>/dev/null | wc -l) of $(wc -l < /tmp/all) files; the rest unchanged"
+    cd /obs
     find $BUNDLE -type f | sort | grep -vxFf .files | while read -r f; do echo "removed $f"; rm -- "$f"; done
     find $BUNDLE -type d -exec chmod 755 {} +; find $BUNDLE settings.env -type f -exec chmod 644 {} +
     chmod 600 .env; [ ! -f otel/langfuse-projects.env ] || chmod 600 otel/langfuse-projects.env'

@@ -3,6 +3,19 @@
 Each release is a tag `vX.Y.Z` of this repository; its feedback-api image is `ghcr.io/furqan90/feedback-api:X.Y.Z`.
 The Python SDK has its own version, given with each release.
 
+## 1.2.1 — 2026-12-08
+
+A deploy no longer breaks single-file mounts on Docker Desktop. SDK 0.7.0, unchanged; feedback-api unchanged,
+published as `ghcr.io/furqan90/feedback-api:1.2.1`.
+
+### Fixed
+
+- `ci/deploy.sh` no longer replaces the deployed files: a file that changed is written into the existing one, and one
+  that didn't is left alone. A container that mounts a single file (the Collector's, Prometheus's, Loki's, ClickHouse's,
+  feedback-api's configuration) lost it on Docker Desktop after a deploy, and read it as missing at its next reload;
+  ClickHouse then dropped its metrics port and *ClickHouse can't store traces* fired. Deploys print how many files
+  they wrote.
+
 ## 1.2.0 — 2026-12-07
 
 The old single-VM deploy goes; a subnet change is applied. SDK 0.7.0, unchanged; feedback-api unchanged, published
