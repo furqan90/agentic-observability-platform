@@ -44,6 +44,7 @@ conventions — snake_case for Python, camelCase for TypeScript, etc.):
 | `getLangchainHandler()` | Return a LangFuse callback handler for LangChain/LangGraph. |
 | `getOpenaiClient(**kwargs)` | Return a LangFuse-instrumented OpenAI client. |
 | `getAnthropicClient(**kwargs)` | Return an auto-instrumented Anthropic client. |
+| `recordIo(input?, output?)` | Write the current step's input and/or output (Python SDK 0.8.0), for steps with capture off. Unset leaves that one as it is. Best-effort: false, never an error, when no step is open. |
 | `traceAttributes(userId?, sessionId?)` | Per-request context: every span of the trace started inside it carries the user and session (§8.3). |
 | `initLogging(level?)` | Ship the process's log records over OTLP (§8). Usable without LangFuse installed. |
 | `scoreTrace(traceId, name, value, dataType, scoreId?, comment?, metadata?)` / `deleteScore(scoreId)` / `scoreIdFor(...parts)` | Score a finished trace, confirmed: true only when LangFuse accepted it (§8.4). |

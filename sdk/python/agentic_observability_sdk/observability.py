@@ -43,7 +43,7 @@ from .levels import LevelWatcher
 from .logfiles import CONSOLE_FORMAT, DailyRotatingFile, JsonLinesFormatter, TraceIdFilter
 from .redaction import RedactionFilter, self_test
 
-__all__ = ["Observability", "annotate", "flush", "setup", "NOISY_LOGGERS"]
+__all__ = ["Observability", "annotate", "flush", "record_io", "setup", "NOISY_LOGGERS"]
 
 # httpx's own INFO line ("HTTP Request: GET <full URL>") prints query strings, which can hold a user's question;
 # httpx2 (httpx's next major version, already pulled in by langsmith and Starlette 1.x) logs under its own name.
@@ -237,6 +237,28 @@ def annotate(**metadata) -> bool:
 
         get_tracer().update_current_span(metadata=metadata)
         return True
+    except Exception:
+        return False
+
+
+def record_io(*, input=None, output=None) -> bool:
+    """Write the current trace step's *input* and/or *output* (SDK 0.8.0). ``None`` leaves that one as it is.
+
+    For steps decorated with ``capture_input=False`` / ``capture_output=False`` (or under ``TRACE_CAPTURE_IO=false``)
+    whose input or output may still be recorded once the application has chosen what goes: a summary, ids, text it
+    is allowed to keep. Unlike ``annotate()``, this is the step's input/output, which LangFuse's evaluators and
+    datasets use. Best-effort: returns False, never raises, when tracing is off or no step is open.
+
+    With ``capture_output`` on, the decorator writes the return value as the output when the function returns, which
+    replaces an output written here: use ``output=`` on steps with capture off. Size is the caller's decision; the
+    platform's Collector still masks emails, keys and tokens in what is written.
+    """
+    if input is None and output is None:
+        return False
+    try:
+        from .tracer import _set_current_io
+
+        return _set_current_io(input, output)
     except Exception:
         return False
 

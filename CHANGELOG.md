@@ -13,6 +13,10 @@ The Python SDK has its own version, given with each release.
   `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED`, which is still honoured when `TRACE_CAPTURE_IO` is unset. A value
   that is neither true nor false turns capture off, with a warning. Exception messages are still recorded on the
   step whatever capture says.
+- SDK: `record_io(input=, output=)` writes the current step's input and/or output, for steps with capture off whose
+  input or output may still be recorded once the application has chosen what goes. It replaces calling LangFuse's
+  `update_current_span()` from application code. Best-effort: returns False, never raises, when no step is open.
+  `None` leaves that one as it is.
 
 ### Fixed
 

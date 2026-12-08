@@ -91,7 +91,8 @@ with trace_attributes(user_id=browser_id, session_id=thread_id):   # opaque ids 
   the turn's trace.
 - **Uvicorn:** its server log (start-up, failures) goes through the handlers; its access log is off (it prints
   query strings).
-- `annotate(**metadata)` adds metadata to the current trace step, best-effort.
+- `annotate(**metadata)` adds metadata to the current trace step, best-effort. `record_io(input=, output=)` writes
+  its input/output, for steps with capture off (SDK 0.8.0).
 - Tests: `agentic_observability_sdk.testing.capture_logs()` + `assert_no_text(records, "user text")`.
 
 How it works inside (the three outputs, the path to the Collector, the middleware): [HOW-LOGGING-WORKS.md](HOW-LOGGING-WORKS.md).
