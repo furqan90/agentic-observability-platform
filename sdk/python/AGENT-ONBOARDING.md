@@ -364,8 +364,24 @@ Or for the whole process, so a decorator added later can't leak by default:
 TRACE_CAPTURE_IO=false        # a decorator's own argument still wins
 ```
 
-Then write what may go yourself, with `annotate(**metadata)` (ids, counts,
-statuses: never names or message text).
+Then write what may go yourself:
+
+```python
+from agentic_observability_sdk import annotate, record_io
+
+@trace_tool(name="write-message", capture_input=False, capture_output=False)
+def write_message(contact: Contact) -> str:
+    annotate(contact_id=contact.id, touch=1)                  # metadata: ids, counts, statuses
+    message = ...
+    record_io(input={"contact_id": contact.id}, output={"chars": len(message)})
+    return message
+```
+
+`record_io()` writes the step's **input/output**, which LangFuse's evaluators
+and datasets use; `annotate()` writes metadata. Neither should carry names or
+message text unless you've decided that's allowed. With `capture_output` on,
+the return value replaces an output written with `record_io()`, so use it on
+steps with capture off.
 
 **Exception messages are recorded whatever capture says.** A decorated
 function that raises has `str(exception)` stored on its step. If your error

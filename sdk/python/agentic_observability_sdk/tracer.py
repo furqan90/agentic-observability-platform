@@ -318,6 +318,20 @@ def _capture_flags(capture_input: "bool | None", capture_output: "bool | None") 
             capture_output if capture_output is not None else default)
 
 
+def _set_current_io(input, output) -> bool:
+    """The LangFuse part of ``record_io()``: the current step's input and/or output (None = leave as is).
+
+    False, writing nothing, when no step is open. Kept here, the one module that knows LangFuse, so that a vendor-
+    neutral form (input/output as attributes LangFuse maps, if it maps any) replaces it without touching callers.
+    """
+    from opentelemetry import trace as otel_trace
+
+    if not otel_trace.get_current_span().is_recording():
+        return False
+    get_tracer().update_current_span(input=input, output=output)
+    return True
+
+
 # Re-export langfuse helpers so decorators.py never imports langfuse directly.
 # This keeps the "one langfuse import file" rule intact.
 _observe = observe
