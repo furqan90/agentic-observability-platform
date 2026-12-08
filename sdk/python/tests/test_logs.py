@@ -16,6 +16,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 SDK_ROOT = Path(__file__).resolve().parents[1]
 
 HELPERS = textwrap.dedent("""
@@ -177,6 +179,7 @@ def test_logs_import_without_langfuse():
     assert out == {"same": True, "bodies": ["retrieve.ranked"], "tracer_blocked": True, "langfuse_loaded": False}
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork() on this platform (Windows): run under Linux")
 def test_after_fork_the_child_still_ships():
     out = run("""
         from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
@@ -234,3 +237,31 @@ def test_shutdown_warns_when_the_handler_was_removed():
         print(json.dumps({"warned": any("removed from the root logger" in str(x.message) for x in w)}))
     """)
     assert out == {"warned": True}
+
+
+def test_shutdown_passes_the_timeout_through():
+    """OpenTelemetry 1.4x shuts processors and exporters down with shutdown(timeout_millis=...); 1.40 calls
+    shutdown(). The SDK's wrappers must take both and hand on what they get, or the log pipeline raises at exit
+    (it did on 1.46: TypeError in every process that shipped logs)."""
+    from agentic_observability_sdk import logs
+
+    calls = []
+
+    class _Inner:
+        def shutdown(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+        def force_flush(self, timeout_millis=30000):
+            return True
+
+    exporter = logs._make_exporter("http://127.0.0.1:9")
+    exporter._inner = _Inner()
+    exporter.shutdown()
+    exporter.shutdown(timeout_millis=5)
+
+    processor = logs._make_processor(logs._make_exporter("http://127.0.0.1:9"))
+    processor._inner = _Inner()
+    processor.shutdown()
+    processor.shutdown(timeout_millis=7)
+
+    assert calls == [((), {}), ((), {"timeout_millis": 5}), ((), {}), ((), {"timeout_millis": 7})]

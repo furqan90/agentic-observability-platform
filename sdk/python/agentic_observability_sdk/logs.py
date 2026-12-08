@@ -85,8 +85,10 @@ def _make_exporter(endpoint: str):
                 _count_dropped(len(batch), "export_failed")
             return result
 
-        def shutdown(self):
-            self._inner.shutdown()
+        # OpenTelemetry 1.4x passes shutdown(timeout_millis=...); 1.40 passes nothing. Whatever the provider
+        # gives is handed on, so the pipeline shuts down on every version the SDK allows.
+        def shutdown(self, *args, **kwargs):
+            self._inner.shutdown(*args, **kwargs)
 
         def force_flush(self, timeout_millis: int = 30000) -> bool:
             flush = getattr(self._inner, "force_flush", None)
@@ -114,8 +116,8 @@ def _make_processor(exporter):
                 _count_dropped(1, "queue_full")
             self._inner.on_emit(log_record)
 
-        def shutdown(self):
-            self._inner.shutdown()
+        def shutdown(self, *args, **kwargs):     # timeout_millis on OpenTelemetry 1.4x, as above
+            self._inner.shutdown(*args, **kwargs)
 
         def force_flush(self, timeout_millis: int = 30000) -> bool:
             return self._inner.force_flush(timeout_millis)
