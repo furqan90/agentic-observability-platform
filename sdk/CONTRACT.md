@@ -227,7 +227,9 @@ entry point and owns the process's logging:
 - **Handlers:** console (plain text with `[trace_id]`, at the baseline `LOG_LEVEL`), files in `log_dir`
   (JSON lines, every level, daily + size rotation, 7 days), OTLP (INFO and above, as above).
 - **Redaction on every handler, before formatting,** with the platform's one rule file
-  (`redaction_rules.json`); the Collector's `transform/log_redaction` is generated from the same file.
+  (`redaction_rules.json`); the Collector's `transform/log_redaction` is generated from the same file, and
+  (platform 1.3.0) its `transform/trace_redaction`, which applies the rules to every string attribute of every
+  span, its status message and its events' attributes. Traces are redacted in the Collector only.
 - **The trace id on every local line,** so files can be searched by the id Loki and LangFuse show.
 - **A live level switch:** `log_dir/log-level.json` raises named loggers to a level until a time (at most
   2 hours); DEBUG reaches the files only. Each change is logged as `log.level_changed`.

@@ -6,7 +6,7 @@
 #   • push metrics (token/cost counters from SDK) → otlp receiver → Prometheus
 #
 # Multi-project routing (docs/MULTI-PROJECT.md):
-#   traces/in ──► resource/project_from_ingress ─► attributes/redaction ─► resource ─► batch
+#   traces/in ──► resource/project_from_ingress ─► attributes/redaction ─► transform/trace_redaction ─► resource ─► batch
 #                   ─┬─► routing/langfuse_projects ─► traces/langfuse-<slug> ─► otlp_http/langfuse-<slug>
 #                    └─► span_metrics ─► metrics pipeline
 #   The `tl.project` resource attribute picks the project; missing/unknown
@@ -87,6 +87,20 @@ processors:
       - context: log
         statements:
 @@LOG_REDACTION_STATEMENTS@@
+  # Traces (platform 1.3.0): the same rules on every string attribute of a span (LangFuse's input, output,
+  # metadata and status message are attributes), the span's status message, and its events' attributes (an
+  # exception's message and stack trace), then attributes named like a secret deleted. GENERATED from the same
+  # rule file by scripts/gen-collector-config.py; the rules are written to be safe on JSON-encoded values
+  # (redaction_rules.json, _about). Runs on every project's traces: there is no opt-out.
+  transform/trace_redaction:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+@@TRACE_REDACTION_SPAN_STATEMENTS@@
+      - context: spanevent
+        statements:
+@@TRACE_REDACTION_EVENT_STATEMENTS@@
   # Logs only: DEBUG never leaves the machine (D2; records with no severity are kept), nor health checks.
   filter/log_noise:
     error_mode: ignore
@@ -137,7 +151,8 @@ service:
     traces/in:
       receivers: [otlp]
       # project_from_ingress must run before batch: batch drops request metadata.
-      processors: [memory_limiter, resource/project_from_ingress, attributes/redaction, resource, batch]
+      processors: [memory_limiter, resource/project_from_ingress, attributes/redaction, transform/trace_redaction,
+                   resource, batch]
       exporters: [routing/langfuse_projects, span_metrics]
 @@PROJECT_PIPELINES@@
     metrics:

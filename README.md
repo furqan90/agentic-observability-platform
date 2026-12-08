@@ -23,7 +23,9 @@ Applications ──HTTP──► feedback-api ─► Postgres, and LangFuse scor
 - **Projects:** traces go to a LangFuse project by their `tl.project` attribute (`otel/projects.yaml`,
   [`docs/MULTI-PROJECT.md`](docs/MULTI-PROJECT.md)).
 - **Redaction:** keys, tokens, passwords and emails are removed from logs in the application (SDK) and again in the
-  Collector, with one shared rule set. A deployment can add rules (`redaction.extra.json`), never remove one.
+  Collector, with one shared rule set. Since 1.3.0 the Collector applies the same rules to every project's traces
+  (input, output, metadata, error messages), with no opt-out. A deployment can add rules (`redaction.extra.json`),
+  never remove one. Rules recognise shapes: a name is never caught.
 - **No telemetry lost to a short outage:** the Collector keeps traces on disk while LangFuse is away.
 
 | Service | Address (default) | |
@@ -55,7 +57,7 @@ Each deployment is a folder, kept in its own repository, beside a checkout of a 
 | `projects.yaml` | required: the LangFuse projects traces are routed to |
 | `compose.override.yml` | optional: a last Compose file on top |
 | `dashboards/*.json` | optional: the deployment's own Grafana dashboards |
-| `redaction.extra.json` | optional: log redaction rules after the platform's |
+| `redaction.extra.json` | optional: redaction rules after the platform's, on logs and (since 1.3.0) traces |
 
 ```bash
 git clone --branch v1.2.1 https://github.com/furqan90/agentic-observability-platform.git platform

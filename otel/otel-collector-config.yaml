@@ -6,7 +6,7 @@
 #   • push metrics (token/cost counters from SDK) → otlp receiver → Prometheus
 #
 # Multi-project routing (docs/MULTI-PROJECT.md):
-#   traces/in ──► resource/project_from_ingress ─► attributes/redaction ─► resource ─► batch
+#   traces/in ──► resource/project_from_ingress ─► attributes/redaction ─► transform/trace_redaction ─► resource ─► batch
 #                   ─┬─► routing/langfuse_projects ─► traces/langfuse-<slug> ─► otlp_http/langfuse-<slug>
 #                    └─► span_metrics ─► metrics pipeline
 #   The `tl.project` resource attribute picks the project; missing/unknown
@@ -100,8 +100,8 @@ processors:
       - context: log
         statements:
           # openai_style_key
-          - 'replace_pattern(body, "sk-[A-Za-z0-9_-]{16,}", "sk-<redacted>")'
-          - 'replace_all_patterns(attributes, "value", "sk-[A-Za-z0-9_-]{16,}", "sk-<redacted>")'
+          - 'replace_pattern(body, "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\+/-])sk-[A-Za-z0-9_-]{16,}", "$${1}sk-<redacted>")'
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\+/-])sk-[A-Za-z0-9_-]{16,}", "$${1}sk-<redacted>")'
           # authorization_header_with_scheme
           - 'replace_pattern(body, "(?i)(authorization:\\s*(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]+", "$$1<redacted>")'
           - 'replace_all_patterns(attributes, "value", "(?i)(authorization:\\s*(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]+", "$$1<redacted>")'
@@ -109,24 +109,85 @@ processors:
           - 'replace_pattern(body, "(?i)(authorization:\\s*)[A-Za-z0-9._~+/=-]{8,}", "$$1<redacted>")'
           - 'replace_all_patterns(attributes, "value", "(?i)(authorization:\\s*)[A-Za-z0-9._~+/=-]{8,}", "$$1<redacted>")'
           # bearer_or_basic_token
-          - 'replace_pattern(body, "(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}", "$$1 <redacted>")'
-          - 'replace_all_patterns(attributes, "value", "(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}", "$$1 <redacted>")'
+          - 'replace_pattern(body, "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}", "$$1$$2 <redacted>")'
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}", "$$1$$2 <redacted>")'
           # secret_header_line
-          - 'replace_pattern(body, "(?i)\\b((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n]+", "$$1: <redacted>")'
-          - 'replace_all_patterns(attributes, "value", "(?i)\\b((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n]+", "$$1: <redacted>")'
+          - 'replace_pattern(body, "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n\"\\\\]+", "$$1$$2: <redacted>")'
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n\"\\\\]+", "$$1$$2: <redacted>")'
           # secret_assignment
-          - 'replace_pattern(body, "(?i)\\b((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"'',;]+", "$$1=<redacted>")'
-          - 'replace_all_patterns(attributes, "value", "(?i)\\b((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"'',;]+", "$$1=<redacted>")'
+          - 'replace_pattern(body, "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"'',;\\\\]+", "$$1$$2=<redacted>")'
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"'',;\\\\]+", "$$1$$2=<redacted>")'
           # secret_field
-          - 'replace_pattern(body, "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")[^\"]*\"", "$$1<redacted>\"")'
-          - 'replace_all_patterns(attributes, "value", "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")[^\"]*\"", "$$1<redacted>\"")'
+          - 'replace_pattern(body, "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*\"", "$$1<redacted>\"")'
+          - 'replace_all_patterns(attributes, "value", "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*\"", "$$1<redacted>\"")'
           # jwt
-          - 'replace_pattern(body, "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")'
-          - 'replace_all_patterns(attributes, "value", "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")'
+          - 'replace_pattern(body, "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "$$1<jwt>")'
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "$$1<jwt>")'
           # email
-          - 'replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")'
-          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")'
+          - 'replace_pattern(body, "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])[A-Za-z0-9._%+_-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "$$1<email>")'
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])[A-Za-z0-9._%+_-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "$$1<email>")'
           # attributes named like a secret (the SDK replaces their value; here they go)
+          - 'delete_matching_keys(attributes, "(?i)^(?:x[_-])?(?:authorization|proxy[_-]authorization|cookie|set[_-]cookie|password|passwd|secret|client[_-]?secret|api[_-]?key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|credentials?)$$")'
+  # Traces (platform 1.3.0): the same rules on every string attribute of a span (LangFuse's input, output,
+  # metadata and status message are attributes), the span's status message, and its events' attributes (an
+  # exception's message and stack trace), then attributes named like a secret deleted. GENERATED from the same
+  # rule file by scripts/gen-collector-config.py; the rules are written to be safe on JSON-encoded values
+  # (redaction_rules.json, _about). Runs on every project's traces: there is no opt-out.
+  transform/trace_redaction:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          # openai_style_key
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\+/-])sk-[A-Za-z0-9_-]{16,}", "$${1}sk-<redacted>")'
+          - 'replace_pattern(status.message, "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\+/-])sk-[A-Za-z0-9_-]{16,}", "$${1}sk-<redacted>")'
+          # authorization_header_with_scheme
+          - 'replace_all_patterns(attributes, "value", "(?i)(authorization:\\s*(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]+", "$$1<redacted>")'
+          - 'replace_pattern(status.message, "(?i)(authorization:\\s*(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]+", "$$1<redacted>")'
+          # authorization_header_raw
+          - 'replace_all_patterns(attributes, "value", "(?i)(authorization:\\s*)[A-Za-z0-9._~+/=-]{8,}", "$$1<redacted>")'
+          - 'replace_pattern(status.message, "(?i)(authorization:\\s*)[A-Za-z0-9._~+/=-]{8,}", "$$1<redacted>")'
+          # bearer_or_basic_token
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}", "$$1$$2 <redacted>")'
+          - 'replace_pattern(status.message, "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}", "$$1$$2 <redacted>")'
+          # secret_header_line
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n\"\\\\]+", "$$1$$2: <redacted>")'
+          - 'replace_pattern(status.message, "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n\"\\\\]+", "$$1$$2: <redacted>")'
+          # secret_assignment
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"'',;\\\\]+", "$$1$$2=<redacted>")'
+          - 'replace_pattern(status.message, "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"'',;\\\\]+", "$$1$$2=<redacted>")'
+          # secret_field
+          - 'replace_all_patterns(attributes, "value", "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*\"", "$$1<redacted>\"")'
+          - 'replace_pattern(status.message, "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*\"", "$$1<redacted>\"")'
+          # jwt
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "$$1<jwt>")'
+          - 'replace_pattern(status.message, "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "$$1<jwt>")'
+          # email
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])[A-Za-z0-9._%+_-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "$$1<email>")'
+          - 'replace_pattern(status.message, "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])[A-Za-z0-9._%+_-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "$$1<email>")'
+          # attributes named like a secret
+          - 'delete_matching_keys(attributes, "(?i)^(?:x[_-])?(?:authorization|proxy[_-]authorization|cookie|set[_-]cookie|password|passwd|secret|client[_-]?secret|api[_-]?key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|credentials?)$$")'
+      - context: spanevent
+        statements:
+          # openai_style_key
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\+/-])sk-[A-Za-z0-9_-]{16,}", "$${1}sk-<redacted>")'
+          # authorization_header_with_scheme
+          - 'replace_all_patterns(attributes, "value", "(?i)(authorization:\\s*(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]+", "$$1<redacted>")'
+          # authorization_header_raw
+          - 'replace_all_patterns(attributes, "value", "(?i)(authorization:\\s*)[A-Za-z0-9._~+/=-]{8,}", "$$1<redacted>")'
+          # bearer_or_basic_token
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}", "$$1$$2 <redacted>")'
+          # secret_header_line
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n\"\\\\]+", "$$1$$2: <redacted>")'
+          # secret_assignment
+          - 'replace_all_patterns(attributes, "value", "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"'',;\\\\]+", "$$1$$2=<redacted>")'
+          # secret_field
+          - 'replace_all_patterns(attributes, "value", "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*\"", "$$1<redacted>\"")'
+          # jwt
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "$$1<jwt>")'
+          # email
+          - 'replace_all_patterns(attributes, "value", "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])[A-Za-z0-9._%+_-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "$$1<email>")'
+          # attributes named like a secret
           - 'delete_matching_keys(attributes, "(?i)^(?:x[_-])?(?:authorization|proxy[_-]authorization|cookie|set[_-]cookie|password|passwd|secret|client[_-]?secret|api[_-]?key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|credentials?)$$")'
   # Logs only: DEBUG never leaves the machine (D2; records with no severity are kept), nor health checks.
   filter/log_noise:
@@ -191,7 +252,8 @@ service:
     traces/in:
       receivers: [otlp]
       # project_from_ingress must run before batch: batch drops request metadata.
-      processors: [memory_limiter, resource/project_from_ingress, attributes/redaction, resource, batch]
+      processors: [memory_limiter, resource/project_from_ingress, attributes/redaction, transform/trace_redaction,
+                   resource, batch]
       exporters: [routing/langfuse_projects, span_metrics]
     traces/langfuse-agents:
       receivers: [routing/langfuse_projects]

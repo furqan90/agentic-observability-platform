@@ -56,9 +56,11 @@ def rules() -> dict:
 
 
 def _python_replacement(replacement: str) -> str:
-    # The rule file uses RE2/OTTL's "$1"; Python's re wants "\g<1>". A literal backslash must not be read
-    # as an escape by re.sub.
-    return re.sub(r"\$(\d+)", r"\\g<\1>", replacement.replace("\\", "\\\\"))
+    # The rule file uses RE2/OTTL's "$1" or "${1}"; Python's re wants "\g<1>". A literal backslash must not be
+    # read as an escape by re.sub. ("${1}" is needed before a letter, digit or _: RE2 reads "$1sk" as a group
+    # named "1sk".)
+    return re.sub(r"\$(?:\{(\d+)\}|(\d+))", lambda m: "\\g<" + (m.group(1) or m.group(2)) + ">",
+                  replacement.replace("\\", "\\\\"))
 
 
 @lru_cache(maxsize=1)

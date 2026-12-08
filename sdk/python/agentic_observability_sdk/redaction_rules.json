@@ -7,19 +7,29 @@
     "Patterns must work in Python's re and the Collector's RE2: no lookbehind, no backreferences.",
     "A replacement's $1 is the pattern's first group. Order matters: rules run top to bottom.",
     "Redaction catches secrets, which have a shape. It can't recognise a user's question or comment: those are",
-    "kept out of shipped logs by level and place, not by these rules."
+    "kept out of shipped logs by level and place, not by these rules.",
+    "Since 1.3.0 the Collector also runs these rules on traces, whose values are often JSON-encoded text (prompts,",
+    "tool calls). A rule therefore never starts with \\b: a match starts at (^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\]),",
+    "kept as $1, i.e. the start, a JSON escape such as \\n, or a character that can't continue a word, never a lone",
+    "backslash. \\b would miss a key right after an escaped newline ('\\nsk-...': no boundary between n and s), and",
+    "a match starting on an escape's letter would orphan its backslash and break the JSON. Value classes stop at",
+    "a backslash and a double quote for the same reason. scripts/tests check every example inside JSON strings."
   ],
   "version": 1,
   "patterns": [
     {
       "name": "openai_style_key",
-      "regex": "sk-[A-Za-z0-9_-]{16,}",
-      "replacement": "sk-<redacted>",
+      "_note": "Not inside a word, nor inside base64 / base64url text: 'risk-based-supervision-framework' lost everything after 'ri', and base64 blobs in tool calls (encoded model data) lost up to 2.5 KB each (trace replay, PC, 2026-12-08).",
+      "regex": "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\+/-])sk-[A-Za-z0-9_-]{16,}",
+      "replacement": "${1}sk-<redacted>",
       "must_change": [
         ["key sk-ZZZZZZZZZZZZZZZZZZZZZZZZ in use", "key sk-<redacted> in use"],
-        ["sk-proj-abc_DEF-0123456789xyz", "sk-<redacted>"]
+        ["sk-proj-abc_DEF-0123456789xyz", "sk-<redacted>"],
+        ["OPENAI_API_KEY=sk-ZZZZZZZZZZZZZZZZZZZZZZZZ", "OPENAI_API_KEY=sk-<redacted>"],
+        ["line\\nsk-ZZZZZZZZZZZZZZZZZZZZZZZZ", "line\\nsk-<redacted>"]
       ],
-      "must_keep": ["task-list", "sk-short", "desk-1234"]
+      "must_keep": ["task-list", "sk-short", "desk-1234", "risk-based-supervision-framework",
+                    "task-scheduler-configuration", "QmFzZTY0-sk-AAAAAAAAAAAAAAAAAAAA", "aGVsbG8/sk-AAAAAAAAAAAAAAAAAAAA"]
     },
     {
       "name": "authorization_header_with_scheme",
@@ -45,42 +55,47 @@
     {
       "name": "bearer_or_basic_token",
       "_note": "A token-shaped value of 20+ characters only: 'a basic question' or 'the bearer of news' is prose.",
-      "regex": "(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}",
-      "replacement": "$1 <redacted>",
+      "regex": "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{20,}",
+      "replacement": "$1$2 <redacted>",
       "must_change": [
         ["sent Bearer eyJhbGciOi.abc-def_ghi to the API", "sent Bearer <redacted> to the API"],
-        ["basic cGstbGYtMTIzNDU2Nzg6c2stbGYtOTg3Ng==", "basic <redacted>"]
+        ["basic cGstbGYtMTIzNDU2Nzg6c2stbGYtOTg3Ng==", "basic <redacted>"],
+        ["headers:\\nBearer eyJhbGciOi.abc-def_ghi", "headers:\\nBearer <redacted>"]
       ],
       "must_keep": ["a basic question", "basic.", "the bearer of news", "basic responsibilities"]
     },
     {
       "name": "secret_header_line",
-      "regex": "(?i)\\b((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n]+",
-      "replacement": "$1: <redacted>",
+      "_note": "The value stops at a line end, a double quote or a backslash: in a JSON-encoded trace value a newline is the two characters \\n, and running to the line end erased the rest of the value and broke the JSON. A value holding a quote is redacted up to it.",
+      "regex": "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x-)?api-key|cookie|set-cookie|proxy-authorization):[ \\t]*[^\\r\\n\"\\\\]+",
+      "replacement": "$1$2: <redacted>",
       "must_change": [
         ["X-API-Key: abc123", "X-API-Key: <redacted>"],
-        ["Cookie: session=abc; csrftoken=def", "Cookie: <redacted>"]
+        ["Cookie: session=abc; csrftoken=def", "Cookie: <redacted>"],
+        ["{\"h\": \"Cookie: session=abc\\nrest of the prompt\"}", "{\"h\": \"Cookie: <redacted>\\nrest of the prompt\"}"]
       ],
       "must_keep": ["cookie policy", "api-key rotation planned"]
     },
     {
       "name": "secret_assignment",
-      "regex": "(?i)\\b((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"',;]+",
-      "replacement": "$1=<redacted>",
+      "regex": "(?i)(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])((?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret))=[^\\s&\"',;\\\\]+",
+      "replacement": "$1$2=<redacted>",
       "must_change": [
         ["password=hunter2 and more", "password=<redacted> and more"],
         ["GET /x?api_key=abc123&page=2", "GET /x?api_key=<redacted>&page=2"],
         ["access_token=eyJ.a.b", "access_token=<redacted>"],
-        ["CLIENT_SECRET=s3cr3t", "CLIENT_SECRET=<redacted>"]
+        ["CLIENT_SECRET=s3cr3t", "CLIENT_SECRET=<redacted>"],
+        ["env:\\npassword=hunter2\\nnext", "env:\\npassword=<redacted>\\nnext"]
       ],
       "must_keep": ["input_tokens=300", "max_tokens=256", "tokens=1200", "password reset requested"]
     },
     {
       "name": "secret_field",
-      "regex": "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")[^\"]*\"",
+      "regex": "(?i)(\"(?:x[_-])?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization)\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*\"",
       "replacement": "$1<redacted>\"",
       "must_change": [
         ["{\"password\": \"hunter2\", \"user\": \"a\"}", "{\"password\": \"<redacted>\", \"user\": \"a\"}"],
+        ["{\"password\": \"hun\\\"ter2\", \"user\": \"a\"}", "{\"password\": \"<redacted>\", \"user\": \"a\"}"],
         ["{\"api_key\":\"abc\"}", "{\"api_key\":\"<redacted>\"}"],
         ["{\"Authorization\": \"Bearer x\"}", "{\"Authorization\": \"<redacted>\"}"]
       ],
@@ -89,21 +104,27 @@
     {
       "name": "jwt",
       "_note": "A bare JSON Web Token: three base64url segments, the first starting eyJ (base64 of an opening brace and quote). The prefix keeps dotted identifiers out.",
-      "regex": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
-      "replacement": "<jwt>",
+      "regex": "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+      "replacement": "$1<jwt>",
       "must_change": [
-        ["id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlLXZhbHVl end", "id <jwt> end"]
+        ["id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlLXZhbHVl end", "id <jwt> end"],
+        ["token:\\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlLXZhbHVl", "token:\\n<jwt>"]
       ],
       "must_keep": ["retrieval_core.utils.logger", "eyJshort.ab.cd", "v1.2.3"]
     },
     {
       "name": "email",
-      "regex": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
-      "replacement": "<email>",
+      "_note": "Starting anywhere, it took the n of an escaped newline as the first letter of an address ('\\n\\n@RTK.md' became '\\n\\<email>'): 14 JSON trace values broken in the replay (PC, 2026-12-08).",
+      "regex": "(^|\\\\[bfnrt\"/]|[^A-Za-z0-9_\\\\])[A-Za-z0-9._%+_-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+      "replacement": "$1<email>",
       "must_change": [
-        ["contact smoke.check@example.test now", "contact <email> now"]
+        ["contact smoke.check@example.test now", "contact <email> now"],
+        ["from first_last@example.test", "from <email>"],
+        ["smoke.check@example.test", "<email>"],
+        ["to:\\nsmoke.check@example.test", "to:\\n<email>"],
+        ["{\\\"to\\\": \\\"smoke.check@example.test\\\"}", "{\\\"to\\\": \\\"<email>\\\"}"]
       ],
-      "must_keep": ["user@localhost", "@mention", "a.b@c"]
+      "must_keep": ["user@localhost", "@mention", "a.b@c", "rules:\\n\\n@RTK.md"]
     }
   ],
   "sensitive_keys": {
