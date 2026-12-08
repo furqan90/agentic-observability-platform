@@ -111,7 +111,8 @@ ok = score_trace(trace_id, "user_feedback", 0, data_type="BOOLEAN", score_id=sid
 
 ### Making LLM calls visible (prompts + responses)
 
-`@trace_agent` records function args/return — not internal LLM calls. Use the
+`@trace_agent` records function args/return — not internal LLM calls. (Where args or results hold personal data,
+pass `capture_input=False, capture_output=False`, or set `TRACE_CAPTURE_IO=false` for the process: SDK 0.8.0.) Use the
 framework-specific helper so prompts and responses become LangFuse observations:
 
 ```python

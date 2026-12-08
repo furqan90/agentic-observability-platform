@@ -23,7 +23,13 @@ from functools import wraps
 from opentelemetry import trace as otel_trace
 
 # Import via tracer.py -- the sole langfuse gateway -- not from langfuse directly.
-from .tracer import _observe, _propagate_attributes
+from .tracer import _capture_flags, _observe, _propagate_attributes
+
+
+def _observe_capture(capture_input: "bool | None", capture_output: "bool | None") -> dict:
+    """observe()'s capture arguments: only the ones decided here, so None leaves LangFuse's own default."""
+    ci, co = _capture_flags(capture_input, capture_output)
+    return {k: v for k, v in (("capture_input", ci), ("capture_output", co)) if v is not None}
 
 
 def _mark_agent_span(name: str) -> None:
@@ -40,15 +46,24 @@ def _mark_agent_span(name: str) -> None:
     request_scope.note_current()
 
 
-def trace_agent(name: str, tags: list[str] | None = None, user_id: str | None = None):
+def trace_agent(name: str, tags: list[str] | None = None, user_id: str | None = None, *,
+                capture_input: bool | None = None, capture_output: bool | None = None):
     """Decorator that creates a root LangFuse trace for each call.
 
     Supports both sync and async functions.
+
+    ``capture_input`` / ``capture_output`` (SDK 0.8.0): record the function's arguments / return value as the
+    step's input / output. ``None`` (default) follows ``TRACE_CAPTURE_IO`` (``false`` turns both off for the
+    process), else LangFuse's own default (on). Turn them off where arguments or results hold personal data,
+    then write what may go explicitly. Resolved when the function is decorated. An exception's message is
+    recorded on the step whatever they say.
     """
     def decorator(fn):
+        # Read when fn is decorated, as LangFuse reads its own variable.
+        observed = _observe(name=name, **_observe_capture(capture_input, capture_output))
         if asyncio.iscoroutinefunction(fn):
             @wraps(fn)
-            @_observe(name=name)
+            @observed
             async def async_wrapper(*args, **kwargs):
                 _mark_agent_span(name)
                 with _propagate_attributes(
@@ -60,7 +75,7 @@ def trace_agent(name: str, tags: list[str] | None = None, user_id: str | None = 
             return async_wrapper
         else:
             @wraps(fn)
-            @_observe(name=name)
+            @observed
             def sync_wrapper(*args, **kwargs):
                 _mark_agent_span(name)
                 with _propagate_attributes(
@@ -90,21 +105,22 @@ def trace_attributes(*, user_id: str | None = None, session_id: str | None = Non
     return _propagate_attributes(user_id=user_id, session_id=session_id)
 
 
-def trace_tool(name: str):
+def trace_tool(name: str, *, capture_input: bool | None = None, capture_output: bool | None = None):
     """Decorator that creates a child span inside the current trace.
 
-    Supports both sync and async functions.
+    Supports both sync and async functions. ``capture_input`` / ``capture_output``: as for ``trace_agent``.
     """
     def decorator(fn):
+        observed = _observe(name=name, as_type="span", **_observe_capture(capture_input, capture_output))
         if asyncio.iscoroutinefunction(fn):
             @wraps(fn)
-            @_observe(name=name, as_type="span")
+            @observed
             async def async_wrapper(*args, **kwargs):
                 return await fn(*args, **kwargs)
             return async_wrapper
         else:
             @wraps(fn)
-            @_observe(name=name, as_type="span")
+            @observed
             def sync_wrapper(*args, **kwargs):
                 return fn(*args, **kwargs)
             return sync_wrapper
