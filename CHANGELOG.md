@@ -21,6 +21,36 @@ The Python SDK has its own version, given with each release.
   service with its own log files. Kept handlers get none of the SDK's filters (their output is unchanged, not
   redacted), and Celery's start-up keeps them too. The default still replaces them.
 
+- Collector: **trace redaction.** The shared rule set (and a deployment's `redaction.extra.json`) now also runs on
+  traces, in `transform/trace_redaction`: every string attribute of a span (so LangFuse's input, output, metadata
+  and status message), the span's status message, and its events' attributes (an exception's message and stack
+  trace); attributes named like a secret are deleted. Every project, no opt-out. Until now traces had only three
+  attributes deleted, and an exception's message reached LangFuse whatever an application's capture settings were.
+  **What LangFuse stores changes:** emails become `<email>`, keys and tokens `<redacted>`, in trace content too, and
+  evaluations and datasets built from new traces see the masked text.
+- `scripts/replay_trace_redaction.py`: runs a stack's stored trace content (a read-only ClickHouse export) through
+  the rules offline and reports hits per project and rule, samples, and JSON values that would break. Run it on a
+  stack before it takes this release.
+
+### Changed
+
+- Redaction rules: rewritten to be safe on JSON-encoded text, which trace values often are. A replay of the PC's
+  last 30 days of traces (10,031 observations) found three rules damaging them: `openai_style_key` matched inside
+  words and base64 data (`risk-based-…` lost all but `ri`; encoded model data lost up to 2.5 KB a value),
+  `secret_header_line` ran to the end of a JSON value and broke it, and `email` took the `n` of an escaped newline
+  as an address's first letter (14 values broken). A rule now starts at the start, a JSON escape, or a character
+  that can't continue a word (never `\b`, which also missed a key right after an escaped newline), and value
+  classes stop at `\` and `"`. The replay of the new rules: 0 JSON values broken, no false positives left in the
+  pilot's traces. In logs the change is the same: a secret or address right after an escaped newline (`\n`) is now
+  masked, a quoted value with an escaped quote is masked whole, and hyphenated words such as `risk-based-…` and
+  base64 text containing `sk-` are no longer cut. Everything else is masked as before.
+- `scripts/gen-collector-config.py` refuses a rule (the platform's or a deployment's) that breaks a JSON-encoded
+  value, and a replacement the Collector reads differently from Python (`$1sk` is a group named `1sk` in RE2:
+  write `${1}sk`). It warns about a deployment rule that misses a match right after an escaped newline (one
+  starting with `\b`).
+- `scripts/check_collector_redaction.py` checks traces too: each case in a span attribute, the status message and an
+  exception event, plain and inside JSON, against Python.
+
 ### Fixed
 
 - SDK: log shipping shuts down cleanly on OpenTelemetry 1.4x. Its log processor and exporter took no arguments in

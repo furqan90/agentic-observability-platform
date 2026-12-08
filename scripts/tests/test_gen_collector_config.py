@@ -165,11 +165,105 @@ def test_escaping_survives_yaml_quotes_and_config_expansion():
     assert st[-1] == 'delete_matching_keys(attributes, "^k$$")'
 
 
-def test_the_redaction_processor_runs_on_logs_only():
+def test_each_redaction_processor_runs_on_its_own_signal():
     cfg = _render(MULTI)
     for name, pipeline in cfg["service"]["pipelines"].items():
-        has = "transform/log_redaction" in pipeline.get("processors", [])
-        assert has == name.startswith("logs"), name
+        processors = pipeline.get("processors", [])
+        assert ("transform/log_redaction" in processors) == name.startswith("logs"), name
+        assert ("transform/trace_redaction" in processors) == (name == "traces/in"), name
+
+
+# ── Trace redaction (platform 1.3.0): the same rules on spans ───────────────────────────────────────────────
+
+
+def _trace_statements(cfg: dict) -> "tuple[list[str], list[str]]":
+    groups = {g["context"]: g["statements"] for g in cfg["processors"]["transform/trace_redaction"]["trace_statements"]}
+    return groups["span"], groups["spanevent"]
+
+
+def _carries(statement: str, regex: str) -> bool:
+    return regex.replace("$", "$$") in statement.replace("\\\\", "\\").replace('\\"', '"')
+
+
+def test_every_rule_runs_on_span_attributes_the_status_message_and_event_attributes():
+    rules = gencfg.load_redaction_rules()
+    span, event = _trace_statements(_render(MULTI))
+    for rule in rules["patterns"]:
+        assert any(s.startswith('replace_all_patterns(attributes, "value", ') and _carries(s, rule["regex"])
+                   for s in span), rule["name"]
+        assert any(s.startswith("replace_pattern(status.message, ") and _carries(s, rule["regex"])
+                   for s in span), rule["name"]
+        assert any(s.startswith('replace_all_patterns(attributes, "value", ') and _carries(s, rule["regex"])
+                   for s in event), rule["name"]
+    assert span[-1].startswith("delete_matching_keys(attributes, ")
+    assert event[-1].startswith("delete_matching_keys(attributes, ")
+
+
+def test_trace_redaction_runs_before_anything_leaves_the_ingest_pipeline():
+    procs = _render(MULTI)["service"]["pipelines"]["traces/in"]["processors"]
+    assert procs.index("attributes/redaction") < procs.index("transform/trace_redaction") < procs.index("batch")
+    assert procs.index("resource/project_from_ingress") < procs.index("transform/trace_redaction")
+
+
+def test_a_deployments_extra_rule_reaches_traces_too():
+    merged = gencfg.merge_redaction(gencfg.load_redaction_rules(), EXTRA)
+    span, event = _trace_statements(yaml.safe_load(gencfg.render(gencfg.load_registry(MULTI), TEMPLATE,
+                                                                  redaction=merged)))
+    assert any("EMP-" in s for s in span) and any("EMP-" in s for s in event)
+    assert "employee_id" in span[-1]
+
+
+def test_the_platforms_rules_keep_json_encoded_values_valid():
+    """Trace values are often JSON-encoded text. Every example, after every awkward character (an escaped
+    newline, quote or backslash, a \\u escape), redacted as encoded text must still parse."""
+    assert gencfg.json_breakage(gencfg.load_redaction_rules()) == []
+
+
+def test_the_platforms_rules_find_the_same_matches_after_an_escaped_newline():
+    """A key or address at the start of a line of a JSON-encoded prompt is as redacted as anywhere else.
+    secret_field is the exception by design: it matches JSON fields, which an encoded value holds escaped."""
+    assert gencfg.escape_misses(gencfg.load_redaction_rules()) == ["secret_field"]
+
+
+@pytest.mark.parametrize("prefix", ["\n", "\t", '"', "/", " "])
+def test_redacting_the_encoded_text_gives_the_redacted_text(prefix):
+    import json
+    rules = gencfg.load_redaction_rules()
+    for rule in rules["patterns"]:
+        if rule["name"] == "secret_field":
+            continue
+        for before, after in rule["must_change"]:
+            encoded = json.dumps({"v": "x" + prefix + before})
+            assert json.loads(gencfg.redact(rules, encoded))["v"] == gencfg.redact(rules, "x" + prefix + before), \
+                (rule["name"], before)
+
+
+def test_the_two_trace_damaging_rules_are_fixed():
+    """Found by the trace replay (PC, 2026-12-08), as plan §3.0.2 predicted for two of them."""
+    rules = gencfg.load_redaction_rules()
+    assert gencfg.redact(rules, "risk-based-supervision-framework") == "risk-based-supervision-framework"
+    value = '{"content": "headers = {\\"Cookie: session\\"}\\nrest of the prompt"}'
+    import json
+    assert json.loads(gencfg.redact(rules, value))["content"].endswith("rest of the prompt")
+    # The third, which the plan didn't predict: an address "starting" on the n of an escaped newline.
+    assert json.loads(gencfg.redact(rules, json.dumps({"v": "notes:\n\n@RTK.md"})))["v"] == "notes:\n\n@RTK.md"
+
+
+def test_an_extra_rule_that_breaks_json_is_refused():
+    # Starting anywhere, a rule can take the letter of an escape (the n of \n) as its first character.
+    with pytest.raises(gencfg.RegistryError, match="breaks JSON-encoded trace values"):
+        gencfg.merge_redaction(gencfg.load_redaction_rules(), _extra(
+            regex=r"[a-z]+-EMP-[0-9]{6}", replacement="<emp>",
+            must_change=[["n-EMP-123456", "<emp>"]], must_keep=["nEMP-123456"]))
+
+
+def test_an_extra_rule_starting_with_a_word_boundary_is_warned_about(tmp_path, monkeypatch, capsys):
+    import json
+    f = tmp_path / "redaction.extra.json"
+    f.write_text(json.dumps(EXTRA), encoding="utf-8")                # EXTRA's rule starts with \b
+    monkeypatch.setattr(gencfg, "EXTRA_REDACTION", f)
+    gencfg.generate()
+    assert "employee_number misses a match right after an escaped newline" in capsys.readouterr().err
 
 
 # ── feedback: blocks (services/feedback-api) ─────────────────────────────────────────────────────────────
@@ -256,3 +350,19 @@ def test_generate_takes_the_extra_file_when_there_is_one(tmp_path, monkeypatch):
     assert "# employee_number\n" in gencfg.generate()[1]
     monkeypatch.setattr(gencfg, "EXTRA_REDACTION", tmp_path / "none.json")
     assert "# employee_number\n" not in gencfg.generate()[1]
+
+
+def test_no_replacement_reads_differently_in_the_collector():
+    """RE2 reads "$1sk" as the group named "1sk" (empty); Python as group 1, then "sk". The Collector wrote
+    'OPENAI_API_KEY-<redacted>' where the tests expected 'OPENAI_API_KEY=sk-<redacted>' (check_collector_redaction,
+    2026-12-08). "${1}sk" means the same in both."""
+    assert gencfg.ambiguous_replacements(gencfg.load_redaction_rules()) == []
+    assert gencfg.ambiguous_replacements({"patterns": [{"name": "a", "replacement": "$1x"},
+                                                       {"name": "b", "replacement": "${1}x $1$2 $12 $1<y>"}]}) == ["a"]
+    assert gencfg.redact({"patterns": [{"regex": "(a)(b)", "replacement": "${1}x$2"}]}, "ab") == "axb"
+
+
+def test_an_extra_rule_with_an_ambiguous_replacement_is_refused():
+    with pytest.raises(gencfg.RegistryError, match="write \$\{1\} before a letter"):
+        gencfg.merge_redaction(gencfg.load_redaction_rules(), _extra(regex=r"(by )EMP-[0-9]{6}",
+                                                                     replacement="$1EMP-<redacted>"))
