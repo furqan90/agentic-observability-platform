@@ -302,6 +302,19 @@ Lines written inside a `@trace_agent` call carry that trace's id: in Grafana →
 LangFuse" on a line opens its trace. Log events with fields (`log.info("turn.done", extra={"ms": 412})`),
 never the user's question or the answer: LangFuse already holds those. Details: CONTRACT.md §8.
 
+**An application with its own log files (SDK 0.8.0).** If your service already writes its own console and
+files (say, a log screen reads them in their format), keep them and let the SDK add only log shipping:
+
+```python
+setup_my_logging()                               # your handlers first
+setup("my-service", app=app, replace_handlers=False, console=False, log_dir=None)
+```
+
+Your handlers stay as they are: same format, same levels, **not redacted** (they get none of the SDK's
+filters, so what they write is your responsibility). What goes to the Collector is redacted as usual. Celery
+workers keep them too. The root level and the noisy libraries' levels are still set by `setup()`: pass
+`level=` to keep your root level.
+
 ### 4b. Wrap agent entry points with `@trace_agent`
 
 ```python

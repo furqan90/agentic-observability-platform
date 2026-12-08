@@ -238,6 +238,9 @@ entry point and owns the process's logging:
 - **Uvicorn:** its server log goes through the handlers; its access log is off (it prints query strings).
 - **Outgoing calls:** `instrument_httpx(client)` adds `traceparent` and an `http.client` line per call.
 - **Never raises;** what can't be set up is skipped.
+- **A service with its own log files** (Python SDK 0.8.0): `replace_handlers=False` keeps the root logger's
+  existing handlers and only adds the SDK's (with `console=False` and no `log_dir`, only OTLP). Kept handlers get
+  none of the SDK's filters, so their output is unchanged and not redacted; Celery's start-up keeps them too.
 
 ### 8.3 Users and sessions
 

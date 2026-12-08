@@ -6,7 +6,8 @@
     setup(service="my-api", app=app, log_dir="/app/logs", trust_incoming_traceparent=True)
     setup(service="my-worker", celery_app=celery_app, log_dir="/app/logs")         # a Celery worker
 
-What it sets up, replacing whatever handlers the process had:
+What it sets up, replacing whatever handlers the process had (``replace_handlers=False`` keeps them, SDK 0.8.0:
+for a service with its own log files; those keep their own format and get none of the filters below):
 
 * **Levels.** The root logger at the baseline: ``level=`` or ``LOG_LEVEL`` (default INFO). Noisy libraries
   (``urllib3``, ``httpcore``, ``httpx``, ``openai``, ``kombu``, ``celery`` ...) held at WARNING, plus
@@ -63,6 +64,7 @@ class Observability:
     watcher: "LevelWatcher | None" = None
     handlers: list = field(default_factory=list)
     apps: list = field(default_factory=list)
+    kept: list = field(default_factory=list)       # the application's own handlers, with replace_handlers=False
 
 
 _state: "Observability | None" = None
@@ -86,14 +88,21 @@ def _filters(handler: logging.Handler, service: str) -> logging.Handler:
 def setup(service: str, *, app=None, celery_app=None, trust_incoming_traceparent: bool = False,
           log_dir: "str | os.PathLike | None" = None, quiet_loggers: Iterable[str] = (),
           level: "str | int | None" = None, console: bool = True, file_max_mb: int = 50, keep_days: int = 7,
-          level_poll_seconds: float = 5.0) -> Observability:
-    """Set up logging for this process (see the module docstring). Returns what was set up."""
+          level_poll_seconds: float = 5.0, replace_handlers: bool = True) -> Observability:
+    """Set up logging for this process (see the module docstring). Returns what was set up.
+
+    ``replace_handlers=False`` (SDK 0.8.0): the root logger's existing handlers stay and the SDK only adds its own,
+    for a service with its own log files (usually with ``console=False`` and no ``log_dir``). Kept handlers get
+    none of the SDK's filters: their output is unchanged, so they are not redacted. Celery's start-up keeps them
+    too. The root level and the noisy loggers' levels are still set (pass ``level=`` to keep yours). Like the rest
+    of the process-wide set-up, only the first call decides.
+    """
     global _state
     with _lock:
         if _state is None:
             _state = _setup_process(service, log_dir=log_dir, quiet_loggers=quiet_loggers, level=level,
                                     console=console, file_max_mb=file_max_mb, keep_days=keep_days,
-                                    level_poll_seconds=level_poll_seconds)
+                                    level_poll_seconds=level_poll_seconds, replace_handlers=replace_handlers)
         state = _state
     if app is not None and app not in state.apps:
         try:
@@ -110,7 +119,7 @@ def setup(service: str, *, app=None, celery_app=None, trust_incoming_traceparent
 
 
 def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_mb, keep_days,
-                   level_poll_seconds) -> Observability:
+                   level_poll_seconds, replace_handlers=True) -> Observability:
     os.environ.setdefault("OTEL_SERVICE_NAME", service)     # one name in files, console, Loki and Grafana
     baseline = _level(level if level is not None else os.environ.get("LOG_LEVEL"))
     folder = log_dir if log_dir is not None else os.environ.get("LOG_DIR") or None
@@ -118,8 +127,10 @@ def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_
 
     root = logging.getLogger()
     keep = [h for h in root.handlers if type(h).__module__.startswith("opentelemetry")]
+    kept = [] if replace_handlers else [h for h in root.handlers if h not in keep]
     for h in list(root.handlers):
-        root.removeHandler(h)
+        if h not in kept:
+            root.removeHandler(h)
     root.setLevel(baseline)
 
     handlers: list[logging.Handler] = []
@@ -138,7 +149,8 @@ def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_
             print(f"[observability] log files off: {folder} isn't writable ({exc})", file=sys.stderr)
             folder = None
     for h in handlers + keep:
-        root.addHandler(h)
+        if h not in root.handlers:
+            root.addHandler(h)
 
     shipping = False
     try:
@@ -167,7 +179,7 @@ def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_
         log.warning("log.redaction_failed")
     atexit.register(flush)
     return Observability(service=service, baseline=baseline, log_dir=folder, shipping=bool(shipping),
-                         redaction_ok=ok, watcher=watcher, handlers=handlers)
+                         redaction_ok=ok, watcher=watcher, handlers=handlers, kept=kept)
 
 
 def _wire_uvicorn() -> None:
@@ -214,7 +226,7 @@ def _wire_celery(celery_app, state: Observability) -> None:
 
         def reinstall(logger=None, **_):
             root = logging.getLogger()
-            for h in state.handlers:
+            for h in state.handlers + state.kept:       # the application's own handlers too (replace_handlers=False)
                 if h not in root.handlers:
                     root.addHandler(h)
             if logger is not None and logger is not root:

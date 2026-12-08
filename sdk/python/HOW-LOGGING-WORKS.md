@@ -31,6 +31,11 @@ before the server handles any request.
 
    Two filters sit on every output: one **stamps the trace id**, and one **redacts secrets** with the
    platform's shared rules. Both run before anything is written.
+
+   With `replace_handlers=False` (SDK 0.8.0), the handlers already there **stay**, untouched: no filter is added
+   to them, so they write what they always wrote, unredacted. The three outputs are added beside them (usually
+   only OTLP, with `console=False` and no `log_dir`). For a service whose own files feed something that reads
+   their format.
 4. **Quiets noisy libraries:** `urllib3`, `httpcore`, `httpx`, `httpx2`, `openai`, `kombu`, `celery` … are set
    to WARNING. `httpx` alone would print every URL it calls at INFO, query strings included, and a query
    string can hold a user's question.
