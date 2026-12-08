@@ -284,6 +284,40 @@ def get_anthropic_client(**kwargs):
 from .propagation import get_propagation_headers, restore_propagation_context, trace_context  # noqa: E402,F401
 
 
+# ── Input/output capture (SDK 0.8.0) ────────────────────────────────────────────────────────────────────────────
+CAPTURE_ENV = "TRACE_CAPTURE_IO"
+_LANGFUSE_CAPTURE_ENV = "LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED"
+_TRUE = ("true", "1", "yes", "on")
+_FALSE = ("false", "0", "no", "off")
+
+
+def _capture_default() -> "bool | None":
+    """The process default from TRACE_CAPTURE_IO, or None when it is unset (LangFuse's own variable then decides).
+
+    A value that is neither true nor false turns capture **off**, with a warning: a typo in a setting meant to keep
+    personal data out of traces must not leave capture on.
+    """
+    raw = os.environ.get(CAPTURE_ENV)
+    if raw is None or not raw.strip():
+        return None
+    value = raw.strip().lower()
+    if value in _TRUE:
+        return True
+    if value not in _FALSE:
+        warnings.warn(f"{CAPTURE_ENV}={raw!r} is neither true nor false: input/output capture is OFF.",
+                      stacklevel=4)
+    return False
+
+
+def _capture_flags(capture_input: "bool | None", capture_output: "bool | None") -> "tuple[bool | None, bool | None]":
+    """What observe() gets for one decorated function. Precedence: the decorator's argument, then
+    TRACE_CAPTURE_IO, then LangFuse's own variable, then on. None hands the decision to LangFuse (its variable,
+    else on). Resolved when the function is decorated, as LangFuse resolves its own variable."""
+    default = _capture_default()
+    return (capture_input if capture_input is not None else default,
+            capture_output if capture_output is not None else default)
+
+
 # Re-export langfuse helpers so decorators.py never imports langfuse directly.
 # This keeps the "one langfuse import file" rule intact.
 _observe = observe

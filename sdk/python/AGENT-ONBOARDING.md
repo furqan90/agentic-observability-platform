@@ -347,6 +347,32 @@ def generate_response(context: list) -> str:
 automatic — any `@trace_tool` call inside a `@trace_agent` call is linked to
 the same trace in LangFuse.
 
+### 4c+. Keeping personal data out of traces (SDK 0.8.0)
+
+Both decorators record the function's **arguments as the step's input and its
+return value as the step's output**. Where those hold personal data (a
+customer record, a message addressed to a person), switch that off:
+
+```python
+@trace_tool(name="write-message", capture_input=False, capture_output=False)
+def write_message(contact: Contact) -> str: ...
+```
+
+Or for the whole process, so a decorator added later can't leak by default:
+
+```env
+TRACE_CAPTURE_IO=false        # a decorator's own argument still wins
+```
+
+Then write what may go yourself, with `annotate(**metadata)` (ids, counts,
+statuses: never names or message text).
+
+**Exception messages are recorded whatever capture says.** A decorated
+function that raises has `str(exception)` stored on its step. If your error
+messages can carry personal data, raise messages without it from decorated
+functions. The platform's Collector also masks shapes it can recognise
+(emails, keys, tokens), but it can't recognise a name.
+
 ### 4d. Capture LangChain LLM calls (prompts + responses)
 
 `@trace_agent` and `@trace_tool` record a function's inputs and return value.

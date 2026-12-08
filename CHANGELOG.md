@@ -5,6 +5,15 @@ The Python SDK has its own version, given with each release.
 
 ## Unreleased
 
+### Added
+
+- SDK: `@trace_agent` and `@trace_tool` take `capture_input` / `capture_output`, so a function whose arguments or
+  result hold personal data isn't recorded as the step's input or output. `TRACE_CAPTURE_IO=false` turns capture off
+  for the whole process; a decorator's own argument still wins. An application no longer needs LangFuse's
+  `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED`, which is still honoured when `TRACE_CAPTURE_IO` is unset. A value
+  that is neither true nor false turns capture off, with a warning. Exception messages are still recorded on the
+  step whatever capture says.
+
 ### Fixed
 
 - SDK: log shipping shuts down cleanly on OpenTelemetry 1.4x. Its log processor and exporter took no arguments in

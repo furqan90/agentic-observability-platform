@@ -38,8 +38,8 @@ conventions — snake_case for Python, camelCase for TypeScript, etc.):
 |---|---|
 | `getTracer()` | Initialise the LangFuse client and OTel provider. Idempotent. |
 | `shutdown()` | Flush and shut down all telemetry providers cleanly. |
-| `traceAgent(name, tags?, userId?)` | Decorator/wrapper that creates a root LangFuse trace. |
-| `traceTool(name)` | Decorator/wrapper that creates a child span. |
+| `traceAgent(name, tags?, userId?, captureInput?, captureOutput?)` | Decorator/wrapper that creates a root LangFuse trace. `captureInput` / `captureOutput` (Python SDK 0.8.0): record arguments / return value; unset follows `TRACE_CAPTURE_IO` (§7), else on. |
+| `traceTool(name, captureInput?, captureOutput?)` | Decorator/wrapper that creates a child span. Capture as for `traceAgent`. |
 | `recordUsage(agent, model, inputTokens, outputTokens, costUsd)` | Emit token/cost OTel counters. |
 | `getLangchainHandler()` | Return a LangFuse callback handler for LangChain/LangGraph. |
 | `getOpenaiClient(**kwargs)` | Return a LangFuse-instrumented OpenAI client. |
@@ -154,6 +154,7 @@ the `traceparent` provides the OTel-level parent-child link. Both are required.
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | optional | Full logs URL, when logs go elsewhere than `<OTEL_EXPORTER_OTLP_ENDPOINT>/v1/logs` |
 | `HOST_NAME` | optional | `host.name` resource attribute (Loki label `host_name`). In a container, set it to the machine's name |
 | `SERVICE_VERSION` / `APP_VERSION` | optional | `service.version` resource attribute |
+| `TRACE_CAPTURE_IO` | optional | Process default for recording decorated functions' arguments and return values (default `true`). `false` turns it off where a decorator doesn't say; any other value also turns it off, with a warning. Precedence: the decorator's argument, then this, then LangFuse's own `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED`, then on. Read when a function is decorated. Python SDK 0.8.0 |
 
 **Project routing:** on the Collector path, the `tl.project` **resource** attribute
 alone picks the LangFuse project. Credentials never leave the platform. When
@@ -272,6 +273,7 @@ Before shipping a new language SDK, verify:
 - [ ] Traces, metrics and logs share one Resource (§8.1)
 - [ ] `initLogging()`: non-blocking, drop counter, loop guard, flushed by `shutdown()`, importable without LangFuse (§8.2)
 - [ ] `traceAttributes()` reaches every span of the trace, and survives a nested `traceAgent` (§8.3)
+- [ ] `captureInput` / `captureOutput` on both decorators, `TRACE_CAPTURE_IO` as the process default, and an unrecognised value turning capture off (§2, §7)
 - [ ] All required public API functions implemented
 - [ ] Span naming follows §3 conventions
 - [ ] OTel attribute names match §4 exactly
