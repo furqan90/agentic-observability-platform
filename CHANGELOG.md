@@ -17,6 +17,9 @@ The Python SDK has its own version, given with each release.
   input or output may still be recorded once the application has chosen what goes. It replaces calling LangFuse's
   `update_current_span()` from application code. Best-effort: returns False, never raises, when no step is open.
   `None` leaves that one as it is.
+- SDK: `setup(replace_handlers=False)` keeps the root logger's existing handlers and only adds the SDK's, for a
+  service with its own log files. Kept handlers get none of the SDK's filters (their output is unchanged, not
+  redacted), and Celery's start-up keeps them too. The default still replaces them.
 
 ### Fixed
 
