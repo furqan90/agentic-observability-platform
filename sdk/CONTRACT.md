@@ -40,7 +40,8 @@ conventions — snake_case for Python, camelCase for TypeScript, etc.):
 | `shutdown()` | Flush and shut down all telemetry providers cleanly. |
 | `traceAgent(name, tags?, userId?, captureInput?, captureOutput?)` | Decorator/wrapper that creates a root LangFuse trace. `captureInput` / `captureOutput` (Python SDK 0.8.0): record arguments / return value; unset follows `TRACE_CAPTURE_IO` (§7), else on. |
 | `traceTool(name, captureInput?, captureOutput?)` | Decorator/wrapper that creates a child span. Capture as for `traceAgent`. |
-| `recordUsage(agent, model, inputTokens, outputTokens, costUsd)` | Emit token/cost OTel counters. |
+| `recordUsage(agent, model, inputTokens, outputTokens, costUsd)` | Emit token/cost OTel counters. `costUsd` unset (Python SDK 0.8.0): tokens only. |
+| `recordLlmCall(model, inputTokens, outputTokens, costUsd?, cacheReadTokens?, cacheWriteTokens?, agent?, provider?, durationS?, name?)` | Record an LLM call no client wrapper covers (a CLI, plain HTTP; Python SDK 0.8.0): a child span of the current step with the `gen_ai.*` attributes (§4), which LangFuse shows as a generation, plus `recordUsage()`. Token counts don't overlap: `inputTokens` excludes cache reads and writes; the span's `gen_ai.usage.input_tokens` is their sum. MUST be a child span: LangFuse ignores `gen_ai.*` on a span its decorator opened. Never an error; false outside a step (counters still recorded). |
 | `getLangchainHandler()` | Return a LangFuse callback handler for LangChain/LangGraph. |
 | `getOpenaiClient(**kwargs)` | Return a LangFuse-instrumented OpenAI client. |
 | `getAnthropicClient(**kwargs)` | Return an auto-instrumented Anthropic client. |
@@ -85,10 +86,16 @@ tl.project         tl.cost_center
 ### GenAI semantic conventions (OTel GenAI spec)
 ```
 gen_ai.request.model           # model identifier
-gen_ai.usage.input_tokens      # prompt tokens
+gen_ai.usage.input_tokens      # prompt tokens, INCLUDING cached ones (LangFuse subtracts the two below)
 gen_ai.usage.output_tokens     # completion tokens
-gen_ai.system                  # "openai" | "anthropic" | "azure"
+gen_ai.usage.cache_read.input_tokens       # read from the prompt cache (recordLlmCall, 0.8.0)
+gen_ai.usage.cache_creation.input_tokens   # written to the prompt cache (recordLlmCall, 0.8.0)
+gen_ai.system                  # "openai" | "anthropic" | "azure" (recordLlmCall also sets gen_ai.provider.name)
 ```
+
+LangFuse-only, set by `recordLlmCall` when a cost is given (OpenTelemetry has no cost attribute; without it LangFuse
+prices from its own table): `langfuse.observation.cost_details = {"total": <usd>}`. Lives in the SDK's tracer module
+only; `scripts/check_llm_call_in_langfuse.py` checks LangFuse still reads all of the above exactly once.
 
 ### Custom cost/token OTel counter attributes
 ```

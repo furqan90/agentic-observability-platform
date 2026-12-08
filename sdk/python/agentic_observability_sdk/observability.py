@@ -275,6 +275,52 @@ def record_io(*, input=None, output=None) -> bool:
         return False
 
 
+def record_llm_call(model: str, input_tokens: int, output_tokens: int, *, cost_usd: float | None = None,
+                    cache_read_tokens: int = 0, cache_write_tokens: int = 0, agent: str | None = None,
+                    provider: str | None = None, duration_s: float | None = None, name: str | None = None) -> bool:
+    """Record one LLM call the SDK doesn't wrap: a CLI (``claude -p``), plain HTTP, an unwrapped client (SDK 0.8.0).
+
+    Call it after the call returns, inside the traced step that made it. It adds:
+
+    - a child span of that step with OpenTelemetry's ``gen_ai.*`` attributes: model, tokens and, when given, cost.
+      LangFuse shows it as a generation; without ``cost_usd`` LangFuse prices it from its own table (models it
+      knows only). ``duration_s`` backdates the span's start so it shows how long the call took;
+    - Grafana's token and cost counters (``record_usage()``); cost is left out when ``cost_usd`` is None.
+
+    Token counts don't overlap, as Anthropic's API and the Claude CLI report them: ``input_tokens`` is the input
+    neither read from nor written to the prompt cache, and the two cache counts come on top. (OpenAI's
+    ``prompt_tokens`` already includes its cached tokens: pass ``prompt_tokens - cached_tokens``.)
+
+    Never raises. Returns True when the span was recorded; False outside a traced step (the counters are still
+    recorded) or when a value isn't a non-negative number (nothing is recorded).
+    """
+    try:
+        input_tokens, output_tokens = int(input_tokens), int(output_tokens)
+        cache_read_tokens, cache_write_tokens = int(cache_read_tokens or 0), int(cache_write_tokens or 0)
+        cost = None if cost_usd is None else float(cost_usd)
+        duration = None if duration_s is None else float(duration_s)
+        if min(input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) < 0 or (cost or 0) < 0:
+            return False
+        model = str(model)
+    except Exception:
+        return False
+    input_total = input_tokens + cache_read_tokens + cache_write_tokens
+    try:
+        from .metrics import record_usage
+
+        record_usage(agent or os.environ.get("OTEL_SERVICE_NAME", "agent"), model, input_total, output_tokens, cost)
+    except Exception:
+        pass
+    try:
+        from .tracer import _record_llm_span
+
+        return _record_llm_span(model=model, provider=provider, input_total=input_total, output_tokens=output_tokens,
+                                cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
+                                cost_usd=cost, duration_s=duration, name=name)
+    except Exception:
+        return False
+
+
 def flush(timeout_millis: int = 5000) -> None:
     """Push queued log records out now (before a short-lived process exits)."""
     try:
