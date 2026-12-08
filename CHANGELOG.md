@@ -3,6 +3,14 @@
 Each release is a tag `vX.Y.Z` of this repository; its feedback-api image is `ghcr.io/furqan90/feedback-api:X.Y.Z`.
 The Python SDK has its own version, given with each release.
 
+## Unreleased
+
+### Fixed
+
+- SDK: log shipping shuts down cleanly on OpenTelemetry 1.4x. Its log processor and exporter took no arguments in
+  `shutdown()`, and OpenTelemetry 1.46 passes `timeout_millis`, so every process that shipped logs raised a `TypeError`
+  at exit and could lose its last lines. Both now hand on whatever they are given (tested on 1.40 and 1.46).
+
 ## 1.2.1 — 2026-12-08
 
 A deploy no longer breaks single-file mounts on Docker Desktop. SDK 0.7.0, unchanged; feedback-api unchanged,
