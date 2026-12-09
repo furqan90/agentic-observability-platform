@@ -260,3 +260,68 @@ h.close()
     msgs = sorted(json.loads(x)["msg"] for x in lines)
     assert msgs == sorted([f"a-{i}" for i in range(400)] + [f"b-{i}" for i in range(400)])
     assert len(list(tmp_path.glob("svc.log.*.gz"))) > 3
+
+
+def _read_all_lines(folder):
+    lines = []
+    for p in folder.iterdir():
+        if p.name.endswith(".gz"):
+            lines += gzip.decompress(p.read_bytes()).decode().splitlines()
+        elif p.name == "svc.log" or (p.name.startswith("svc.log.") and not p.name.endswith(".lock")):
+            lines += p.read_text().splitlines()
+    return lines
+
+
+@posix_only
+def test_four_writers_through_many_rotations_lose_no_line(tmp_path):
+    """The race the shared lock closes (2026-12-09): a writer checked the file, then wrote after another process
+    had renamed and gzipped it, so the line went into a file about to be deleted. Before the fix the two-process
+    test above lost 1 to 3 lines in about one run in four on a loaded machine; four writers and a small size cap
+    make the window wide enough to show it without outside load."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = f"""
+import logging, sys
+sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
+from agentic_observability_sdk.logfiles import DailyRotatingFile, JsonLinesFormatter
+h = DailyRotatingFile({str(tmp_path / "svc.log")!r}, max_bytes=1500, compress=True)
+h.setFormatter(JsonLinesFormatter())
+for i in range(600):
+    h.handle(logging.LogRecord("app", logging.INFO, "", 0, sys.argv[1] + "-" + str(i), None, None))
+h.close()
+"""
+    names = ("a", "b", "c", "d")
+    procs = [subprocess.Popen([sys.executable, "-c", code, name]) for name in names]
+    assert [p.wait(timeout=120) for p in procs] == [0] * len(names)
+    msgs = sorted(json.loads(x)["msg"] for x in _read_all_lines(tmp_path))
+    expected = sorted(f"{n}-{i}" for n in names for i in range(600))
+    assert len(msgs) == len(expected), f"{len(expected) - len(msgs)} line(s) lost"
+    assert msgs == expected
+
+
+@posix_only
+def test_a_forked_child_locks_through_its_own_descriptor(tmp_path):
+    """A forked child shares its parent's descriptor of the lock file, and with it the parent's flock(): the child
+    unlocking would release the parent's lock. So each process opens its own."""
+    h = DailyRotatingFile(tmp_path / "svc.log", max_bytes=10_000)
+    h.setFormatter(JsonLinesFormatter())
+    h.handle(logging.LogRecord("app", logging.INFO, "", 0, "parent", None, None))
+    parent_fd = h._lock_fd
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:                                   # child: report the descriptor it locked through
+        try:
+            h.handle(logging.LogRecord("app", logging.INFO, "", 0, "child", None, None))
+            os.write(w, json.dumps([h._lock_fd, h._lock_pid == os.getpid()]).encode())
+        finally:
+            os._exit(0)
+    os.waitpid(pid, 0)
+    os.close(w)
+    child_fd, child_owns = json.loads(os.read(r, 100))
+    os.close(r)
+    h.close()
+    assert child_owns is True
+    assert child_fd != parent_fd
+    assert sorted(json.loads(x)["msg"] for x in _read_all_lines(tmp_path)) == ["child", "parent"]

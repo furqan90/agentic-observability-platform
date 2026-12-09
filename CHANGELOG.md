@@ -67,6 +67,13 @@ The Python SDK has its own version, given with each release.
 - SDK: log shipping shuts down cleanly on OpenTelemetry 1.4x. Its log processor and exporter took no arguments in
   `shutdown()`, and OpenTelemetry 1.46 passes `timeout_millis`, so every process that shipped logs raised a `TypeError`
   at exit and could lose its last lines. Both now hand on whatever they are given (tested on 1.40 and 1.46).
+- SDK: **log files lost lines when several processes shared one** (Celery's prefork workers, `setup(log_dir=)`). A
+  writer checked whether the file had been rotated, then wrote; if another process renamed and gzipped the file in
+  between, the line went into a file about to be deleted. In a stress test the two-process case lost 1 to 3 lines
+  in 12 of 48 runs. Writers now hold a shared lock on `<file>.lock` from the check to the end of the write, rotation
+  holds it exclusively, and each process opens its own lock descriptor after a fork. Gzip runs after the lock is
+  released, so no process's logging waits for compression. 0 of 48 after the fix; a four-writer test now catches
+  the race without outside load. Only the local files were affected; what goes to Loki was never touched by this.
 
 ## 1.2.1 — 2026-12-08
 
