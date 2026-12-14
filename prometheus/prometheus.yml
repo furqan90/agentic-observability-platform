@@ -11,6 +11,10 @@ global:
 scrape_configs:
   # Agent RED metrics (rate/errors/duration) from the spanmetrics connector
   - job_name: "otel-collector"
+    # Protobuf first: it carries each counter's start time, which the Collector's text output leaves out, and
+    # created-timestamp-zero-ingestion (docker-compose.yml) needs it to store the 0 a new series starts from.
+    # Same metric names and labels as the text formats (checked 2026-12-15). The text formats stay as fallbacks.
+    scrape_protocols: [PrometheusProto, OpenMetricsText1.0.0, OpenMetricsText0.0.1, PrometheusText0.0.4]
     static_configs:
       - targets: ["otel-collector:8889"]
 
