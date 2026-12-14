@@ -194,7 +194,7 @@ line up:
 | `deployment.environment` | `DEPLOY_ENV` (default `local`) | `deployment_environment` |
 | `tl.project` | `LANGFUSE_PROJECT` | `tl_project` |
 | `host.name` | `HOST_NAME`, else the host name | `host_name` |
-| `service.instance.id` | the host name (a container id in Docker) | — |
+| `service.instance.id` | the host name (a container id in Docker); in a forked worker process, a UUID per process (OpenTelemetry sets it after the fork) | — |
 | `service.version` | `SERVICE_VERSION` / `APP_VERSION` | — |
 
 Only those four become Loki labels. Everything else is structured metadata: queryable, not indexed.

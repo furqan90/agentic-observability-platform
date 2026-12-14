@@ -64,6 +64,14 @@ The Python SDK has its own version, given with each release.
 
 ### Fixed
 
+- SDK: **token and cost counters from a forked worker were under-counted** (Celery prefork, `uvicorn --workers`).
+  Every child reported under its parent's `service.instance.id`, so their cumulative counters overwrote each other
+  in Prometheus: four children recording 1,000 to 4,000 tokens showed 4,000, not 10,000. OpenTelemetry 1.44 gives
+  each forked process its own id, so **the SDK now requires `opentelemetry-sdk` and `opentelemetry-exporter-otlp`
+  1.44 or later, and `opentelemetry-instrumentation-logging` 0.65b0 or later.** An application that pins
+  OpenTelemetry 1.40 to 1.43 must raise its pins to take this release. In a forked child, `service.instance.id`
+  (Prometheus `exported_instance`) is now a UUID per process; the Agent Ops cost panel already sums over it.
+
 - SDK: log shipping shuts down cleanly on OpenTelemetry 1.4x. Its log processor and exporter took no arguments in
   `shutdown()`, and OpenTelemetry 1.46 passes `timeout_millis`, so every process that shipped logs raised a `TypeError`
   at exit and could lose its last lines. Both now hand on whatever they are given (tested on 1.40 and 1.46).

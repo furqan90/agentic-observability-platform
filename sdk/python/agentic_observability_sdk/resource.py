@@ -8,7 +8,8 @@ what lets Grafana (Loki, Prometheus) and LangFuse line them up. No ``langfuse`` 
 |------------------------|-----------------------------------------------|------------------------|
 | service.name           | OTEL_SERVICE_NAME (default "agent")           | service_name           |
 | service.version        | SERVICE_VERSION, else APP_VERSION (if set)    | -                      |
-| service.instance.id    | the process's host name (container id)        | -                      |
+| service.instance.id    | the process's host name (container id); a     | -                      |
+|                        | UUID per process in a forked child (below)    |                        |
 | deployment.environment | DEPLOY_ENV (default "local")                  | deployment_environment |
 | host.name              | HOST_NAME, else the host name                 | host_name              |
 | tl.project             | LANGFUSE_PROJECT (if set)                     | tl_project             |
@@ -16,6 +17,11 @@ what lets Grafana (Loki, Prometheus) and LangFuse line them up. No ``langfuse`` 
 In a container the host name is the container id, which changes on every recreate. Set HOST_NAME to the
 machine's name (e.g. in the compose file) when ``host_name`` should say which machine it was.
 OTEL_RESOURCE_ATTRIBUTES is merged in by Resource.create; the values above win.
+
+Forked workers (Celery prefork, uvicorn --workers): OpenTelemetry 1.44+ replaces service.instance.id with a new
+UUID in each child after the fork, for traces, metrics and logs. That is what keeps each child's cumulative
+counters a series of their own; with one shared id the Collector's Prometheus exporter kept whichever child wrote
+last. Hence the SDK's opentelemetry>=1.44 floor (tests/test_fork_identity.py).
 """
 
 import os
