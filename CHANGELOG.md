@@ -3,7 +3,18 @@
 Each release is a tag `vX.Y.Z` of this repository; its feedback-api image is `ghcr.io/furqan90/feedback-api:X.Y.Z`.
 The Python SDK has its own version, given with each release.
 
-## Unreleased
+## 1.3.0 — 2026-12-15
+
+Trace redaction in the Collector; the SDK can keep personal data out of traces and record an LLM call no wrapper
+covers. SDK 0.8.0; feedback-api unchanged, published as `ghcr.io/furqan90/feedback-api:1.3.0`.
+
+**Before taking it:**
+- **A stack:** replay its last 30 days of traces with `scripts/replay_trace_redaction.py` (0 JSON values broken, no
+  false positives). From this release LangFuse stores new trace content masked (`<email>`, `<redacted>`), and that
+  can't be undone for the traces masked.
+- **An application moving to SDK 0.8.0:** raise OpenTelemetry to 1.44 or later (`opentelemetry-instrumentation-logging`
+  0.65b0 or later). An application can stay on SDK 0.7.0: the stack accepts it, and nothing below changes for it
+  except the trace redaction.
 
 ### Added
 
