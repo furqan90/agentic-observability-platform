@@ -1,4 +1,4 @@
-"""Does LangFuse still show record_llm_call() as exactly one generation with the right model, tokens and cost?
+"""Does LangFuse still show record_llm_call() as exactly one generation with the right model, tokens, cost, input and output?
 
 The LangFuse-change guard for SDK 0.8.0's record_llm_call() (P2). Run it whenever the SDK's ``langfuse`` pin moves or
 LangFuse is upgraded. It catches LangFuse starting to read a field twice (usage or cost doubled, two generations) and
@@ -26,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk" / "python"))
 
 MODEL = "claude-3-5-sonnet-20241022"      # in LangFuse's price table, so the no-cost call is priced by LangFuse
 UNKNOWN = "check-model-unpriced"          # not in it: the cost given must be the cost shown
+PROMPT = "Write one line about observability."                       # P7: a string input, shown as it is
+RESPONSE = {"text": "Traces show what happened.", "stop": "end_turn"}  # and an output that isn't a string
 
 
 def main() -> int:
@@ -49,7 +51,7 @@ def main() -> int:
     def with_cost():
         ids["with-cost"] = record_llm_call(UNKNOWN, 120, 480, cost_usd=0.0213, cache_read_tokens=9000,
                                            cache_write_tokens=1500, provider="anthropic", duration_s=1.5,
-                                           name="call-with-cost")
+                                           name="call-with-cost", input=PROMPT, output=RESPONSE)
 
     @trace_tool(name="priced-by-langfuse")
     def priced():
@@ -109,7 +111,12 @@ def main() -> int:
         check(f"with cost: usage {usage(o)}", usage(o) == {"input": 120, "output": 480, "input_cached_tokens": 9000,
                                                            "input_cache_creation": 1500, "total": 11100})
         check(f"with cost: cost {o.get('costDetails')}", (o.get("costDetails") or {}) == {"total": 0.0213})
+        check(f"with cost: input on the generation {o.get('input')!r}", o.get("input") == PROMPT)
+        check(f"with cost: output on the generation {o.get('output')!r}", o.get("output") == RESPONSE)
     o = by_name.get("call-priced-by-langfuse")
+    if o:
+        check(f"no input/output given: none shown ({o.get('input')!r}, {o.get('output')!r})",
+              o.get("input") is None and o.get("output") is None)
     if o:
         check(f"no cost: model {o.get('model')!r}", o.get("model") == MODEL)
         check(f"no cost: usage {usage(o)}", usage(o) == {"input": 1000, "output": 200, "input_cached_tokens": 300,
