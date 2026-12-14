@@ -336,11 +336,29 @@ def _set_current_io(input, output) -> bool:
 # LangFuse's own field for a cost the caller already knows. OpenTelemetry has no cost attribute; without this
 # LangFuse prices the call from its own table (only for models it knows). Remove when LangFuse reads a standard one.
 _LANGFUSE_COST = "langfuse.observation.cost_details"
+# LangFuse's fields for an observation's input and output, the ones its own update_current_span() writes (P7). The
+# generation is a plain OpenTelemetry span, not one LangFuse's client opened, so they are set as attributes here.
+# OpenTelemetry's gen_ai.input.messages / gen_ai.output.messages are still in development and LangFuse doesn't map
+# them; switch when both settle.
+_LANGFUSE_INPUT = "langfuse.observation.input"
+_LANGFUSE_OUTPUT = "langfuse.observation.output"
+
+
+def _io_attribute(value) -> "str | None":
+    """As LangFuse serialises input/output: a string as it is, anything else as JSON. None when it can't be."""
+    import json
+
+    if value is None or isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, default=str)
+    except Exception:
+        return None
 
 
 def _record_llm_span(*, model: str, provider: "str | None", input_total: int, output_tokens: int,
                      cache_read_tokens: int, cache_write_tokens: int, cost_usd: "float | None",
-                     duration_s: "float | None", name: "str | None") -> bool:
+                     duration_s: "float | None", name: "str | None", input=None, output=None) -> bool:
     """The span part of ``record_llm_call()``: a CHILD span of the current step, carrying OpenTelemetry's
     ``gen_ai.*`` attributes, which LangFuse turns into a generation (model, usage, cost).
 
@@ -372,6 +390,10 @@ def _record_llm_span(*, model: str, provider: "str | None", input_total: int, ou
         attrs["gen_ai.usage.cache_creation.input_tokens"] = cache_write_tokens
     if cost_usd is not None:
         attrs[_LANGFUSE_COST] = json.dumps({"total": cost_usd})
+    for key, value in ((_LANGFUSE_INPUT, input), (_LANGFUSE_OUTPUT, output)):
+        encoded = _io_attribute(value)
+        if encoded is not None:
+            attrs[key] = encoded
     end = time.time_ns()
     start = end - int(duration_s * 1e9) if duration_s else end
     span = otel_trace.get_tracer("agentic_observability_sdk").start_span(

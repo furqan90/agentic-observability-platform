@@ -79,6 +79,52 @@ def test_the_call_is_a_child_span_of_the_step_with_gen_ai_attributes():
     assert not any(k.startswith("gen_ai.") for k in step["attrs"])
 
 
+def test_prompt_and_response_go_on_the_generation_not_the_step():
+    """P7: LangFuse's generation view, playground and evaluators read the generation's own input and output."""
+    out = run("""
+        @trace_tool(name="generate", capture_input=False, capture_output=False)
+        def generate():
+            results["ok"] = record_llm_call("claude-sonnet-4-5", 12, 480, provider="anthropic",
+                                            input="Write to the CIO", output={"linkedin_dm": "Dear Dr. Lee"})
+        generate()
+        dump()
+    """)
+    assert out["results"]["ok"] is True
+    call, step = out["spans"]["chat claude-sonnet-4-5"]["attrs"], out["spans"]["generate"]["attrs"]
+    assert call["langfuse.observation.input"] == "Write to the CIO"           # a string as it is
+    assert json.loads(call["langfuse.observation.output"]) == {"linkedin_dm": "Dear Dr. Lee"}
+    assert "langfuse.observation.input" not in step and "langfuse.observation.output" not in step
+
+
+def test_without_input_or_output_the_generation_has_none():
+    out = run("""
+        @trace_tool(name="generate")
+        def generate():
+            record_llm_call("claude-sonnet-4-5", 12, 480, output="only the reply")
+        generate()
+        dump()
+    """)
+    a = out["spans"]["chat claude-sonnet-4-5"]["attrs"]
+    assert "langfuse.observation.input" not in a
+    assert a["langfuse.observation.output"] == "only the reply"
+
+
+def test_an_input_that_cannot_be_written_is_left_out_and_the_call_still_recorded():
+    out = run("""
+        loop = {}
+        loop["self"] = loop          # json.dumps refuses a circular reference
+        @trace_tool(name="generate")
+        def generate():
+            results["ok"] = record_llm_call("claude-sonnet-4-5", 12, 480, input=loop, output="reply")
+        generate()
+        dump()
+    """)
+    assert out["results"]["ok"] is True
+    a = out["spans"]["chat claude-sonnet-4-5"]["attrs"]
+    assert "langfuse.observation.input" not in a and a["langfuse.observation.output"] == "reply"
+    assert a["gen_ai.usage.output_tokens"] == 480
+
+
 def test_grafana_counters_count_cache_tokens_as_input():
     out = run("""
         @trace_tool(name="generate")

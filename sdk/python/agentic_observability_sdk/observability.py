@@ -277,7 +277,8 @@ def record_io(*, input=None, output=None) -> bool:
 
 def record_llm_call(model: str, input_tokens: int, output_tokens: int, *, cost_usd: float | None = None,
                     cache_read_tokens: int = 0, cache_write_tokens: int = 0, agent: str | None = None,
-                    provider: str | None = None, duration_s: float | None = None, name: str | None = None) -> bool:
+                    provider: str | None = None, duration_s: float | None = None, name: str | None = None,
+                    input=None, output=None) -> bool:
     """Record one LLM call the SDK doesn't wrap: a CLI (``claude -p``), plain HTTP, an unwrapped client (SDK 0.8.0).
 
     Call it after the call returns, inside the traced step that made it. It adds:
@@ -290,6 +291,11 @@ def record_llm_call(model: str, input_tokens: int, output_tokens: int, *, cost_u
     Token counts don't overlap, as Anthropic's API and the Claude CLI report them: ``input_tokens`` is the input
     neither read from nor written to the prompt cache, and the two cache counts come on top. (OpenAI's
     ``prompt_tokens`` already includes its cached tokens: pass ``prompt_tokens - cached_tokens``.)
+
+    ``input`` / ``output`` (SDK 0.8.0, P7) are the call's prompt and response, shown on the generation itself, where
+    LangFuse's generation view, playground and evaluators look for them; ``None`` records none. A string goes as it
+    is, anything else as JSON. Only pass what the application may keep: as with ``record_io()``, the SDK doesn't
+    decide, and the platform's Collector masks emails, keys and tokens in what is written.
 
     Never raises. Returns True when the span was recorded; False outside a traced step (the counters are still
     recorded) or when a value isn't a non-negative number (nothing is recorded).
@@ -316,7 +322,7 @@ def record_llm_call(model: str, input_tokens: int, output_tokens: int, *, cost_u
 
         return _record_llm_span(model=model, provider=provider, input_total=input_total, output_tokens=output_tokens,
                                 cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
-                                cost_usd=cost, duration_s=duration, name=name)
+                                cost_usd=cost, duration_s=duration, name=name, input=input, output=output)
     except Exception:
         return False
 

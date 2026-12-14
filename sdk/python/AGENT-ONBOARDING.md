@@ -567,6 +567,8 @@ def generate(prompt: str) -> str:
         cache_write_tokens=usage.get("cache_creation_input_tokens", 0),
         provider="anthropic",
         duration_s=time.monotonic() - started,
+        input=prompt,                 # only what you may keep: see below
+        output=result["result"],
     )
     return result["result"]
 ```
@@ -576,6 +578,10 @@ What it records:
 - **In LangFuse:** a generation named `chat <model>` under the step, with the model, tokens (cache reads and writes
   shown apart) and cost. Without `cost_usd`, LangFuse prices the call from its own price table, and only for models
   it knows. `duration_s` makes the generation as long as the call was. The step itself stays a span.
+  `input=` / `output=` put the prompt and the response on the generation, where LangFuse's generation view,
+  playground and evaluators look for them (a string as it is, anything else as JSON). Leave them out when the prompt
+  holds personal data the project may not keep: the SDK doesn't decide, and the Collector masks only emails, keys
+  and tokens.
 - **In Grafana:** the token and cost counters, as `record_usage()` records them, with cache tokens counted as input.
   Without `cost_usd`, tokens only: an unknown cost isn't recorded as zero.
 
