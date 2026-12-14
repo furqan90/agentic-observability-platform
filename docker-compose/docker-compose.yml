@@ -156,7 +156,7 @@ services:
   # To run a checkout's own code instead, a folder's compose.override.yml gives it a build: and a local image name
   # (services/feedback-api/README.md).
   feedback-api:
-    image: ghcr.io/furqan90/feedback-api:1.3.0
+    image: ghcr.io/furqan90/feedback-api:1.3.1
     restart: unless-stopped
     depends_on:
       postgres:
@@ -189,6 +189,11 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_DAYS:-30}d"
       - "--web.enable-lifecycle"
+      # A counter's first sample is stored with a 0 at its start time, so increase() and rate() count it. Without
+      # this a new series begins at its first value and loses it: every forked worker is a new series (SDK 0.8.0),
+      # and an application with few LLM calls showed about $0 on Agent Ops' cost panel. It needs the start time in
+      # the scrape: the otel-collector job asks for protobuf (prometheus.yml).
+      - "--enable-feature=created-timestamp-zero-ingestion"
 
   # One-shot: a fresh named volume is root-owned, and the Collector runs as 10001 (no writable directory in
   # its image). Started as the Collector's dependency; deploys leave *-init services out of "up --wait".

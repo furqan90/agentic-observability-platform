@@ -3,6 +3,22 @@
 Each release is a tag `vX.Y.Z` of this repository; its feedback-api image is `ghcr.io/furqan90/feedback-api:X.Y.Z`.
 The Python SDK has its own version, given with each release.
 
+## 1.3.1 — 2026-12-15
+
+Agent Ops' cost panel counts every call. SDK 0.8.0, unchanged; feedback-api unchanged, published as
+`ghcr.io/furqan90/feedback-api:1.3.1`. A deploy restarts Prometheus.
+
+### Fixed
+
+- **Agent Ops' cost panel showed about $0 for an application with few LLM calls.** Prometheus began each new counter
+  series at its first value, which `increase()` and `rate()` never count, and since SDK 0.8.0 every forked worker
+  is a new series. tlx-outreach's last 6 hours showed $0 while its counters held $0.744. Prometheus now stores a 0
+  at each counter's start time (`--enable-feature=created-timestamp-zero-ingestion`), and scrapes the Collector in
+  protobuf, the only format in which the Collector sends that start time (same metric names and labels; the text
+  formats stay as fallbacks). Every panel built on `increase()` or `rate()` of the Collector's counters (tokens,
+  cost, spans) gains the first value of each new series. Series that started before the deploy keep their gap; a
+  deploy restarts Prometheus.
+
 ## 1.3.0 — 2026-12-15
 
 Trace redaction in the Collector; the SDK can keep personal data out of traces and record an LLM call no wrapper
