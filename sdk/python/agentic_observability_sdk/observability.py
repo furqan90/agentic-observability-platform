@@ -6,7 +6,8 @@
     setup(service="my-api", app=app, log_dir="/app/logs", trust_incoming_traceparent=True)
     setup(service="my-worker", celery_app=celery_app, log_dir="/app/logs")         # a Celery worker
 
-What it sets up, replacing whatever handlers the process had:
+What it sets up, replacing whatever handlers the process had (``replace_handlers=False`` keeps them, SDK 0.8.0:
+for a service with its own log files; those keep their own format and get none of the filters below):
 
 * **Levels.** The root logger at the baseline: ``level=`` or ``LOG_LEVEL`` (default INFO). Noisy libraries
   (``urllib3``, ``httpcore``, ``httpx``, ``openai``, ``kombu``, ``celery`` ...) held at WARNING, plus
@@ -43,7 +44,7 @@ from .levels import LevelWatcher
 from .logfiles import CONSOLE_FORMAT, DailyRotatingFile, JsonLinesFormatter, TraceIdFilter
 from .redaction import RedactionFilter, self_test
 
-__all__ = ["Observability", "annotate", "flush", "setup", "NOISY_LOGGERS"]
+__all__ = ["Observability", "annotate", "flush", "record_io", "setup", "NOISY_LOGGERS"]
 
 # httpx's own INFO line ("HTTP Request: GET <full URL>") prints query strings, which can hold a user's question;
 # httpx2 (httpx's next major version, already pulled in by langsmith and Starlette 1.x) logs under its own name.
@@ -63,6 +64,7 @@ class Observability:
     watcher: "LevelWatcher | None" = None
     handlers: list = field(default_factory=list)
     apps: list = field(default_factory=list)
+    kept: list = field(default_factory=list)       # the application's own handlers, with replace_handlers=False
 
 
 _state: "Observability | None" = None
@@ -86,14 +88,21 @@ def _filters(handler: logging.Handler, service: str) -> logging.Handler:
 def setup(service: str, *, app=None, celery_app=None, trust_incoming_traceparent: bool = False,
           log_dir: "str | os.PathLike | None" = None, quiet_loggers: Iterable[str] = (),
           level: "str | int | None" = None, console: bool = True, file_max_mb: int = 50, keep_days: int = 7,
-          level_poll_seconds: float = 5.0) -> Observability:
-    """Set up logging for this process (see the module docstring). Returns what was set up."""
+          level_poll_seconds: float = 5.0, replace_handlers: bool = True) -> Observability:
+    """Set up logging for this process (see the module docstring). Returns what was set up.
+
+    ``replace_handlers=False`` (SDK 0.8.0): the root logger's existing handlers stay and the SDK only adds its own,
+    for a service with its own log files (usually with ``console=False`` and no ``log_dir``). Kept handlers get
+    none of the SDK's filters: their output is unchanged, so they are not redacted. Celery's start-up keeps them
+    too. The root level and the noisy loggers' levels are still set (pass ``level=`` to keep yours). Like the rest
+    of the process-wide set-up, only the first call decides.
+    """
     global _state
     with _lock:
         if _state is None:
             _state = _setup_process(service, log_dir=log_dir, quiet_loggers=quiet_loggers, level=level,
                                     console=console, file_max_mb=file_max_mb, keep_days=keep_days,
-                                    level_poll_seconds=level_poll_seconds)
+                                    level_poll_seconds=level_poll_seconds, replace_handlers=replace_handlers)
         state = _state
     if app is not None and app not in state.apps:
         try:
@@ -110,7 +119,7 @@ def setup(service: str, *, app=None, celery_app=None, trust_incoming_traceparent
 
 
 def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_mb, keep_days,
-                   level_poll_seconds) -> Observability:
+                   level_poll_seconds, replace_handlers=True) -> Observability:
     os.environ.setdefault("OTEL_SERVICE_NAME", service)     # one name in files, console, Loki and Grafana
     baseline = _level(level if level is not None else os.environ.get("LOG_LEVEL"))
     folder = log_dir if log_dir is not None else os.environ.get("LOG_DIR") or None
@@ -118,8 +127,10 @@ def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_
 
     root = logging.getLogger()
     keep = [h for h in root.handlers if type(h).__module__.startswith("opentelemetry")]
+    kept = [] if replace_handlers else [h for h in root.handlers if h not in keep]
     for h in list(root.handlers):
-        root.removeHandler(h)
+        if h not in kept:
+            root.removeHandler(h)
     root.setLevel(baseline)
 
     handlers: list[logging.Handler] = []
@@ -138,7 +149,8 @@ def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_
             print(f"[observability] log files off: {folder} isn't writable ({exc})", file=sys.stderr)
             folder = None
     for h in handlers + keep:
-        root.addHandler(h)
+        if h not in root.handlers:
+            root.addHandler(h)
 
     shipping = False
     try:
@@ -167,7 +179,7 @@ def _setup_process(service, *, log_dir, quiet_loggers, level, console, file_max_
         log.warning("log.redaction_failed")
     atexit.register(flush)
     return Observability(service=service, baseline=baseline, log_dir=folder, shipping=bool(shipping),
-                         redaction_ok=ok, watcher=watcher, handlers=handlers)
+                         redaction_ok=ok, watcher=watcher, handlers=handlers, kept=kept)
 
 
 def _wire_uvicorn() -> None:
@@ -214,7 +226,7 @@ def _wire_celery(celery_app, state: Observability) -> None:
 
         def reinstall(logger=None, **_):
             root = logging.getLogger()
-            for h in state.handlers:
+            for h in state.handlers + state.kept:       # the application's own handlers too (replace_handlers=False)
                 if h not in root.handlers:
                     root.addHandler(h)
             if logger is not None and logger is not root:
@@ -237,6 +249,80 @@ def annotate(**metadata) -> bool:
 
         get_tracer().update_current_span(metadata=metadata)
         return True
+    except Exception:
+        return False
+
+
+def record_io(*, input=None, output=None) -> bool:
+    """Write the current trace step's *input* and/or *output* (SDK 0.8.0). ``None`` leaves that one as it is.
+
+    For steps decorated with ``capture_input=False`` / ``capture_output=False`` (or under ``TRACE_CAPTURE_IO=false``)
+    whose input or output may still be recorded once the application has chosen what goes: a summary, ids, text it
+    is allowed to keep. Unlike ``annotate()``, this is the step's input/output, which LangFuse's evaluators and
+    datasets use. Best-effort: returns False, never raises, when tracing is off or no step is open.
+
+    With ``capture_output`` on, the decorator writes the return value as the output when the function returns, which
+    replaces an output written here: use ``output=`` on steps with capture off. Size is the caller's decision; the
+    platform's Collector still masks emails, keys and tokens in what is written.
+    """
+    if input is None and output is None:
+        return False
+    try:
+        from .tracer import _set_current_io
+
+        return _set_current_io(input, output)
+    except Exception:
+        return False
+
+
+def record_llm_call(model: str, input_tokens: int, output_tokens: int, *, cost_usd: float | None = None,
+                    cache_read_tokens: int = 0, cache_write_tokens: int = 0, agent: str | None = None,
+                    provider: str | None = None, duration_s: float | None = None, name: str | None = None,
+                    input=None, output=None) -> bool:
+    """Record one LLM call the SDK doesn't wrap: a CLI (``claude -p``), plain HTTP, an unwrapped client (SDK 0.8.0).
+
+    Call it after the call returns, inside the traced step that made it. It adds:
+
+    - a child span of that step with OpenTelemetry's ``gen_ai.*`` attributes: model, tokens and, when given, cost.
+      LangFuse shows it as a generation; without ``cost_usd`` LangFuse prices it from its own table (models it
+      knows only). ``duration_s`` backdates the span's start so it shows how long the call took;
+    - Grafana's token and cost counters (``record_usage()``); cost is left out when ``cost_usd`` is None.
+
+    Token counts don't overlap, as Anthropic's API and the Claude CLI report them: ``input_tokens`` is the input
+    neither read from nor written to the prompt cache, and the two cache counts come on top. (OpenAI's
+    ``prompt_tokens`` already includes its cached tokens: pass ``prompt_tokens - cached_tokens``.)
+
+    ``input`` / ``output`` (SDK 0.8.0, P7) are the call's prompt and response, shown on the generation itself, where
+    LangFuse's generation view, playground and evaluators look for them; ``None`` records none. A string goes as it
+    is, anything else as JSON. Only pass what the application may keep: as with ``record_io()``, the SDK doesn't
+    decide, and the platform's Collector masks emails, keys and tokens in what is written.
+
+    Never raises. Returns True when the span was recorded; False outside a traced step (the counters are still
+    recorded) or when a value isn't a non-negative number (nothing is recorded).
+    """
+    try:
+        input_tokens, output_tokens = int(input_tokens), int(output_tokens)
+        cache_read_tokens, cache_write_tokens = int(cache_read_tokens or 0), int(cache_write_tokens or 0)
+        cost = None if cost_usd is None else float(cost_usd)
+        duration = None if duration_s is None else float(duration_s)
+        if min(input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) < 0 or (cost or 0) < 0:
+            return False
+        model = str(model)
+    except Exception:
+        return False
+    input_total = input_tokens + cache_read_tokens + cache_write_tokens
+    try:
+        from .metrics import record_usage
+
+        record_usage(agent or os.environ.get("OTEL_SERVICE_NAME", "agent"), model, input_total, output_tokens, cost)
+    except Exception:
+        pass
+    try:
+        from .tracer import _record_llm_span
+
+        return _record_llm_span(model=model, provider=provider, input_total=input_total, output_tokens=output_tokens,
+                                cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
+                                cost_usd=cost, duration_s=duration, name=name, input=input, output=output)
     except Exception:
         return False
 

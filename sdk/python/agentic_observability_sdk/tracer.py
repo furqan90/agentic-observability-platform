@@ -284,6 +284,124 @@ def get_anthropic_client(**kwargs):
 from .propagation import get_propagation_headers, restore_propagation_context, trace_context  # noqa: E402,F401
 
 
+# ── Input/output capture (SDK 0.8.0) ────────────────────────────────────────────────────────────────────────────
+CAPTURE_ENV = "TRACE_CAPTURE_IO"
+_LANGFUSE_CAPTURE_ENV = "LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED"
+_TRUE = ("true", "1", "yes", "on")
+_FALSE = ("false", "0", "no", "off")
+
+
+def _capture_default() -> "bool | None":
+    """The process default from TRACE_CAPTURE_IO, or None when it is unset (LangFuse's own variable then decides).
+
+    A value that is neither true nor false turns capture **off**, with a warning: a typo in a setting meant to keep
+    personal data out of traces must not leave capture on.
+    """
+    raw = os.environ.get(CAPTURE_ENV)
+    if raw is None or not raw.strip():
+        return None
+    value = raw.strip().lower()
+    if value in _TRUE:
+        return True
+    if value not in _FALSE:
+        warnings.warn(f"{CAPTURE_ENV}={raw!r} is neither true nor false: input/output capture is OFF.",
+                      stacklevel=4)
+    return False
+
+
+def _capture_flags(capture_input: "bool | None", capture_output: "bool | None") -> "tuple[bool | None, bool | None]":
+    """What observe() gets for one decorated function. Precedence: the decorator's argument, then
+    TRACE_CAPTURE_IO, then LangFuse's own variable, then on. None hands the decision to LangFuse (its variable,
+    else on). Resolved when the function is decorated, as LangFuse resolves its own variable."""
+    default = _capture_default()
+    return (capture_input if capture_input is not None else default,
+            capture_output if capture_output is not None else default)
+
+
+def _set_current_io(input, output) -> bool:
+    """The LangFuse part of ``record_io()``: the current step's input and/or output (None = leave as is).
+
+    False, writing nothing, when no step is open. Kept here, the one module that knows LangFuse, so that a vendor-
+    neutral form (input/output as attributes LangFuse maps, if it maps any) replaces it without touching callers.
+    """
+    from opentelemetry import trace as otel_trace
+
+    if not otel_trace.get_current_span().is_recording():
+        return False
+    get_tracer().update_current_span(input=input, output=output)
+    return True
+
+
+# ── An LLM call the SDK doesn't wrap (SDK 0.8.0) ────────────────────────────────────────────────────────────────
+# LangFuse's own field for a cost the caller already knows. OpenTelemetry has no cost attribute; without this
+# LangFuse prices the call from its own table (only for models it knows). Remove when LangFuse reads a standard one.
+_LANGFUSE_COST = "langfuse.observation.cost_details"
+# LangFuse's fields for an observation's input and output, the ones its own update_current_span() writes (P7). The
+# generation is a plain OpenTelemetry span, not one LangFuse's client opened, so they are set as attributes here.
+# OpenTelemetry's gen_ai.input.messages / gen_ai.output.messages are still in development and LangFuse doesn't map
+# them; switch when both settle.
+_LANGFUSE_INPUT = "langfuse.observation.input"
+_LANGFUSE_OUTPUT = "langfuse.observation.output"
+
+
+def _io_attribute(value) -> "str | None":
+    """As LangFuse serialises input/output: a string as it is, anything else as JSON. None when it can't be."""
+    import json
+
+    if value is None or isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, default=str)
+    except Exception:
+        return None
+
+
+def _record_llm_span(*, model: str, provider: "str | None", input_total: int, output_tokens: int,
+                     cache_read_tokens: int, cache_write_tokens: int, cost_usd: "float | None",
+                     duration_s: "float | None", name: "str | None", input=None, output=None) -> bool:
+    """The span part of ``record_llm_call()``: a CHILD span of the current step, carrying OpenTelemetry's
+    ``gen_ai.*`` attributes, which LangFuse turns into a generation (model, usage, cost).
+
+    A child, not the current span: LangFuse ignores ``gen_ai.*`` on a span its ``observe()`` opened (the SDK's
+    decorators), and setting the type afterwards doesn't change it (spike on LangFuse 3.178, 2026-12-08).
+    ``input_total`` includes cached tokens, as OpenTelemetry defines ``gen_ai.usage.input_tokens``: LangFuse
+    subtracts the cache counts from it. False, recording nothing, when no step is open.
+    """
+    import json
+    import time
+
+    from opentelemetry import trace as otel_trace
+
+    if not otel_trace.get_current_span().is_recording():
+        return False
+    attrs = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.request.model": model,
+        "gen_ai.response.model": model,
+        "gen_ai.usage.input_tokens": input_total,
+        "gen_ai.usage.output_tokens": output_tokens,
+    }
+    if provider:
+        attrs["gen_ai.provider.name"] = provider
+        attrs["gen_ai.system"] = provider          # the older name, which CONTRACT.md lists
+    if cache_read_tokens:
+        attrs["gen_ai.usage.cache_read.input_tokens"] = cache_read_tokens
+    if cache_write_tokens:
+        attrs["gen_ai.usage.cache_creation.input_tokens"] = cache_write_tokens
+    if cost_usd is not None:
+        attrs[_LANGFUSE_COST] = json.dumps({"total": cost_usd})
+    for key, value in ((_LANGFUSE_INPUT, input), (_LANGFUSE_OUTPUT, output)):
+        encoded = _io_attribute(value)
+        if encoded is not None:
+            attrs[key] = encoded
+    end = time.time_ns()
+    start = end - int(duration_s * 1e9) if duration_s else end
+    span = otel_trace.get_tracer("agentic_observability_sdk").start_span(
+        name or f"chat {model}", start_time=start, attributes=attrs)
+    span.end(end_time=end)
+    return True
+
+
 # Re-export langfuse helpers so decorators.py never imports langfuse directly.
 # This keeps the "one langfuse import file" rule intact.
 _observe = observe

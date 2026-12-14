@@ -114,7 +114,9 @@ python -c "from importlib.metadata import version; from agentic_observability_sd
 The package pulls in its own dependencies (`langfuse`, `opentelemetry-sdk`,
 `opentelemetry-exporter-otlp`, and from 0.4.0 `opentelemetry-instrumentation-logging`)
 — no separate installs needed. Installing the wheel with `--no-deps`? Pin those yourself,
-at the versions the SDK was tested with (opentelemetry 1.40.0, instrumentation 0.61b0).
+at the versions the SDK was tested with (opentelemetry 1.44.0 or later, instrumentation 0.65b0 or later
+with the matching pair). Below 1.44 a forked worker (Celery prefork, `uvicorn --workers`) under-counts tokens
+and cost: every child reports under the parent's `service.instance.id`.
 
 ---
 
@@ -302,6 +304,19 @@ Lines written inside a `@trace_agent` call carry that trace's id: in Grafana →
 LangFuse" on a line opens its trace. Log events with fields (`log.info("turn.done", extra={"ms": 412})`),
 never the user's question or the answer: LangFuse already holds those. Details: CONTRACT.md §8.
 
+**An application with its own log files (SDK 0.8.0).** If your service already writes its own console and
+files (say, a log screen reads them in their format), keep them and let the SDK add only log shipping:
+
+```python
+setup_my_logging()                               # your handlers first
+setup("my-service", app=app, replace_handlers=False, console=False, log_dir=None)
+```
+
+Your handlers stay as they are: same format, same levels, **not redacted** (they get none of the SDK's
+filters, so what they write is your responsibility). What goes to the Collector is redacted as usual. Celery
+workers keep them too. The root level and the noisy libraries' levels are still set by `setup()`: pass
+`level=` to keep your root level.
+
 ### 4b. Wrap agent entry points with `@trace_agent`
 
 ```python
@@ -346,6 +361,48 @@ def generate_response(context: list) -> str:
 `@trace_tool` creates a **child span** inside the parent trace. The nesting is
 automatic — any `@trace_tool` call inside a `@trace_agent` call is linked to
 the same trace in LangFuse.
+
+### 4c+. Keeping personal data out of traces (SDK 0.8.0)
+
+Both decorators record the function's **arguments as the step's input and its
+return value as the step's output**. Where those hold personal data (a
+customer record, a message addressed to a person), switch that off:
+
+```python
+@trace_tool(name="write-message", capture_input=False, capture_output=False)
+def write_message(contact: Contact) -> str: ...
+```
+
+Or for the whole process, so a decorator added later can't leak by default:
+
+```env
+TRACE_CAPTURE_IO=false        # a decorator's own argument still wins
+```
+
+Then write what may go yourself:
+
+```python
+from agentic_observability_sdk import annotate, record_io
+
+@trace_tool(name="write-message", capture_input=False, capture_output=False)
+def write_message(contact: Contact) -> str:
+    annotate(contact_id=contact.id, touch=1)                  # metadata: ids, counts, statuses
+    message = ...
+    record_io(input={"contact_id": contact.id}, output={"chars": len(message)})
+    return message
+```
+
+`record_io()` writes the step's **input/output**, which LangFuse's evaluators
+and datasets use; `annotate()` writes metadata. Neither should carry names or
+message text unless you've decided that's allowed. With `capture_output` on,
+the return value replaces an output written with `record_io()`, so use it on
+steps with capture off.
+
+**Exception messages are recorded whatever capture says.** A decorated
+function that raises has `str(exception)` stored on its step. If your error
+messages can carry personal data, raise messages without it from decorated
+functions. The platform's Collector also masks shapes it can recognise
+(emails, keys, tokens), but it can't recognise a name.
 
 ### 4d. Capture LangChain LLM calls (prompts + responses)
 
@@ -482,6 +539,62 @@ def run(messages: list) -> str:
 
 ---
 
+### 4g. An LLM call the SDK doesn't wrap (SDK 0.8.0)
+
+A model called through a CLI (`claude -p`), plain HTTP or a client none of the above instruments leaves no
+generation in LangFuse: the step shows, but no model, tokens or cost. Record the call yourself with
+`record_llm_call()`, inside the traced step, after the call returns:
+
+```python
+import json, subprocess, time
+from agentic_observability_sdk import record_llm_call, trace_tool
+
+MODEL = "claude-sonnet-4-5"
+
+@trace_tool(name="generate", capture_input=False)
+def generate(prompt: str) -> str:
+    started = time.monotonic()
+    proc = subprocess.run(["claude", "-p", "--output-format", "json", "--model", MODEL],
+                          input=prompt, capture_output=True, text=True, check=True)
+    result = json.loads(proc.stdout)
+    usage = result.get("usage") or {}
+    record_llm_call(
+        MODEL,
+        usage.get("input_tokens", 0),
+        usage.get("output_tokens", 0),
+        cost_usd=result.get("total_cost_usd"),
+        cache_read_tokens=usage.get("cache_read_input_tokens", 0),
+        cache_write_tokens=usage.get("cache_creation_input_tokens", 0),
+        provider="anthropic",
+        duration_s=time.monotonic() - started,
+        input=prompt,                 # only what you may keep: see below
+        output=result["result"],
+    )
+    return result["result"]
+```
+
+What it records:
+
+- **In LangFuse:** a generation named `chat <model>` under the step, with the model, tokens (cache reads and writes
+  shown apart) and cost. Without `cost_usd`, LangFuse prices the call from its own price table, and only for models
+  it knows. `duration_s` makes the generation as long as the call was. The step itself stays a span.
+  `input=` / `output=` put the prompt and the response on the generation, where LangFuse's generation view,
+  playground and evaluators look for them (a string as it is, anything else as JSON). Leave them out when the prompt
+  holds personal data the project may not keep: the SDK doesn't decide, and the Collector masks only emails, keys
+  and tokens.
+- **In Grafana:** the token and cost counters, as `record_usage()` records them, with cache tokens counted as input.
+  Without `cost_usd`, tokens only: an unknown cost isn't recorded as zero.
+
+**Token counts don't overlap.** Pass them as Anthropic's API and the Claude CLI report them: `input_tokens` is the
+input neither read from nor written to the cache, and the cache counts come on top. OpenAI's `prompt_tokens` already
+includes its cached tokens: pass `prompt_tokens - cached_tokens` as `input_tokens` and the cached count as
+`cache_read_tokens`.
+
+It never raises. It returns `False` outside a traced step (the Grafana counters are still recorded) and when a value
+isn't a non-negative number (then nothing is recorded).
+
+---
+
 ### Framework integration summary
 
 | Your agent uses | Function to add | Install extra |
@@ -489,6 +602,7 @@ def run(messages: list) -> str:
 | **LangChain / LangGraph** | `get_langchain_handler()` → pass as callback | `[langchain]` |
 | **OpenAI SDK directly** | `get_openai_client()` → replaces `openai.OpenAI()` | `[openai]` |
 | **Anthropic SDK directly** | `get_anthropic_client()` → instruments native SDK via OpenInference | `[anthropic]` |
+| **A CLI, plain HTTP, any other client** | `record_llm_call()` inside a `@trace_tool` step (4g) | — |
 | **Any other framework** | `@trace_tool` with messages as args | — |
 
 All three are optional — the core SDK (`@trace_agent`, `@trace_tool`, `record_usage`)

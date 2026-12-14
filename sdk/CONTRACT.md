@@ -38,12 +38,14 @@ conventions — snake_case for Python, camelCase for TypeScript, etc.):
 |---|---|
 | `getTracer()` | Initialise the LangFuse client and OTel provider. Idempotent. |
 | `shutdown()` | Flush and shut down all telemetry providers cleanly. |
-| `traceAgent(name, tags?, userId?)` | Decorator/wrapper that creates a root LangFuse trace. |
-| `traceTool(name)` | Decorator/wrapper that creates a child span. |
-| `recordUsage(agent, model, inputTokens, outputTokens, costUsd)` | Emit token/cost OTel counters. |
+| `traceAgent(name, tags?, userId?, captureInput?, captureOutput?)` | Decorator/wrapper that creates a root LangFuse trace. `captureInput` / `captureOutput` (Python SDK 0.8.0): record arguments / return value; unset follows `TRACE_CAPTURE_IO` (§7), else on. |
+| `traceTool(name, captureInput?, captureOutput?)` | Decorator/wrapper that creates a child span. Capture as for `traceAgent`. |
+| `recordUsage(agent, model, inputTokens, outputTokens, costUsd)` | Emit token/cost OTel counters. `costUsd` unset (Python SDK 0.8.0): tokens only. |
+| `recordLlmCall(model, inputTokens, outputTokens, costUsd?, cacheReadTokens?, cacheWriteTokens?, agent?, provider?, durationS?, name?, input?, output?)` | Record an LLM call no client wrapper covers (a CLI, plain HTTP; Python SDK 0.8.0): a child span of the current step with the `gen_ai.*` attributes (§4), which LangFuse shows as a generation, plus `recordUsage()`. `input` / `output`, when given, are the prompt and response on that generation (P7); the SDK records what it is given and decides nothing about personal data. Token counts don't overlap: `inputTokens` excludes cache reads and writes; the span's `gen_ai.usage.input_tokens` is their sum. MUST be a child span: LangFuse ignores `gen_ai.*` on a span its decorator opened. Never an error; false outside a step (counters still recorded). |
 | `getLangchainHandler()` | Return a LangFuse callback handler for LangChain/LangGraph. |
 | `getOpenaiClient(**kwargs)` | Return a LangFuse-instrumented OpenAI client. |
 | `getAnthropicClient(**kwargs)` | Return an auto-instrumented Anthropic client. |
+| `recordIo(input?, output?)` | Write the current step's input and/or output (Python SDK 0.8.0), for steps with capture off. Unset leaves that one as it is. Best-effort: false, never an error, when no step is open. |
 | `traceAttributes(userId?, sessionId?)` | Per-request context: every span of the trace started inside it carries the user and session (§8.3). |
 | `initLogging(level?)` | Ship the process's log records over OTLP (§8). Usable without LangFuse installed. |
 | `scoreTrace(traceId, name, value, dataType, scoreId?, comment?, metadata?)` / `deleteScore(scoreId)` / `scoreIdFor(...parts)` | Score a finished trace, confirmed: true only when LangFuse accepted it (§8.4). |
@@ -84,10 +86,20 @@ tl.project         tl.cost_center
 ### GenAI semantic conventions (OTel GenAI spec)
 ```
 gen_ai.request.model           # model identifier
-gen_ai.usage.input_tokens      # prompt tokens
+gen_ai.usage.input_tokens      # prompt tokens, INCLUDING cached ones (LangFuse subtracts the two below)
 gen_ai.usage.output_tokens     # completion tokens
-gen_ai.system                  # "openai" | "anthropic" | "azure"
+gen_ai.usage.cache_read.input_tokens       # read from the prompt cache (recordLlmCall, 0.8.0)
+gen_ai.usage.cache_creation.input_tokens   # written to the prompt cache (recordLlmCall, 0.8.0)
+gen_ai.system                  # "openai" | "anthropic" | "azure" (recordLlmCall also sets gen_ai.provider.name)
 ```
+
+LangFuse-only, set by `recordLlmCall` when a cost is given (OpenTelemetry has no cost attribute; without it LangFuse
+prices from its own table): `langfuse.observation.cost_details = {"total": <usd>}`. Also LangFuse-only, set by
+`recordLlmCall` when `input` / `output` are given (P7): `langfuse.observation.input` and `langfuse.observation.output`,
+a string as it is and anything else as JSON, the encoding LangFuse's own client uses (OpenTelemetry's
+`gen_ai.input.messages` / `gen_ai.output.messages` are still in development and LangFuse doesn't map them). Both live
+in the SDK's tracer module only; `scripts/check_llm_call_in_langfuse.py` checks LangFuse still reads all of the
+above exactly once.
 
 ### Custom cost/token OTel counter attributes
 ```
@@ -154,6 +166,7 @@ the `traceparent` provides the OTel-level parent-child link. Both are required.
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | optional | Full logs URL, when logs go elsewhere than `<OTEL_EXPORTER_OTLP_ENDPOINT>/v1/logs` |
 | `HOST_NAME` | optional | `host.name` resource attribute (Loki label `host_name`). In a container, set it to the machine's name |
 | `SERVICE_VERSION` / `APP_VERSION` | optional | `service.version` resource attribute |
+| `TRACE_CAPTURE_IO` | optional | Process default for recording decorated functions' arguments and return values (default `true`). `false` turns it off where a decorator doesn't say; any other value also turns it off, with a warning. Precedence: the decorator's argument, then this, then LangFuse's own `LANGFUSE_OBSERVE_DECORATOR_IO_CAPTURE_ENABLED`, then on. Read when a function is decorated. Python SDK 0.8.0 |
 
 **Project routing:** on the Collector path, the `tl.project` **resource** attribute
 alone picks the LangFuse project. Credentials never leave the platform. When
@@ -185,7 +198,7 @@ line up:
 | `deployment.environment` | `DEPLOY_ENV` (default `local`) | `deployment_environment` |
 | `tl.project` | `LANGFUSE_PROJECT` | `tl_project` |
 | `host.name` | `HOST_NAME`, else the host name | `host_name` |
-| `service.instance.id` | the host name (a container id in Docker) | — |
+| `service.instance.id` | the host name (a container id in Docker); in a forked worker process, a UUID per process (OpenTelemetry sets it after the fork) | — |
 | `service.version` | `SERVICE_VERSION` / `APP_VERSION` | — |
 
 Only those four become Loki labels. Everything else is structured metadata: queryable, not indexed.
@@ -225,7 +238,9 @@ entry point and owns the process's logging:
 - **Handlers:** console (plain text with `[trace_id]`, at the baseline `LOG_LEVEL`), files in `log_dir`
   (JSON lines, every level, daily + size rotation, 7 days), OTLP (INFO and above, as above).
 - **Redaction on every handler, before formatting,** with the platform's one rule file
-  (`redaction_rules.json`); the Collector's `transform/log_redaction` is generated from the same file.
+  (`redaction_rules.json`); the Collector's `transform/log_redaction` is generated from the same file, and
+  (platform 1.3.0) its `transform/trace_redaction`, which applies the rules to every string attribute of every
+  span, its status message and its events' attributes. Traces are redacted in the Collector only.
 - **The trace id on every local line,** so files can be searched by the id Loki and LangFuse show.
 - **A live level switch:** `log_dir/log-level.json` raises named loggers to a level until a time (at most
   2 hours); DEBUG reaches the files only. Each change is logged as `log.level_changed`.
@@ -236,6 +251,9 @@ entry point and owns the process's logging:
 - **Uvicorn:** its server log goes through the handlers; its access log is off (it prints query strings).
 - **Outgoing calls:** `instrument_httpx(client)` adds `traceparent` and an `http.client` line per call.
 - **Never raises;** what can't be set up is skipped.
+- **A service with its own log files** (Python SDK 0.8.0): `replace_handlers=False` keeps the root logger's
+  existing handlers and only adds the SDK's (with `console=False` and no `log_dir`, only OTLP). Kept handlers get
+  none of the SDK's filters, so their output is unchanged and not redacted; Celery's start-up keeps them too.
 
 ### 8.3 Users and sessions
 
@@ -272,6 +290,7 @@ Before shipping a new language SDK, verify:
 - [ ] Traces, metrics and logs share one Resource (§8.1)
 - [ ] `initLogging()`: non-blocking, drop counter, loop guard, flushed by `shutdown()`, importable without LangFuse (§8.2)
 - [ ] `traceAttributes()` reaches every span of the trace, and survives a nested `traceAgent` (§8.3)
+- [ ] `captureInput` / `captureOutput` on both decorators, `TRACE_CAPTURE_IO` as the process default, and an unrecognised value turning capture off (§2, §7)
 - [ ] All required public API functions implemented
 - [ ] Span naming follows §3 conventions
 - [ ] OTel attribute names match §4 exactly

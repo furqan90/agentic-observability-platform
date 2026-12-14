@@ -60,11 +60,66 @@ def collector_config() -> dict:
     generated = yaml.safe_load((ROOT / "otel" / "otel-collector-config.yaml").read_text(encoding="utf-8"))
     return {
         "receivers": {"otlp": {"protocols": {"http": {"endpoint": "0.0.0.0:4318"}}}},
-        "processors": {"transform/log_redaction": generated["processors"]["transform/log_redaction"]},
-        "exporters": {"file": {"path": "/out/logs.json"}},
-        "service": {"pipelines": {"logs": {"receivers": ["otlp"], "processors": ["transform/log_redaction"],
-                                           "exporters": ["file"]}}},
+        "processors": {"transform/log_redaction": generated["processors"]["transform/log_redaction"],
+                       "transform/trace_redaction": generated["processors"]["transform/trace_redaction"]},
+        "exporters": {"file/logs": {"path": "/out/logs.json"}, "file/traces": {"path": "/out/traces.json"}},
+        "service": {"pipelines": {
+            "logs": {"receivers": ["otlp"], "processors": ["transform/log_redaction"], "exporters": ["file/logs"]},
+            "traces": {"receivers": ["otlp"], "processors": ["transform/trace_redaction"],
+                       "exporters": ["file/traces"]}}},
     }
+
+
+# Traces (platform 1.3.0): every case as a span attribute, the span's status message and an exception event's
+# message; and each case inside a JSON-encoded value after an escaped newline and an escaped quote, as LangFuse's
+# input/output hold it. Expected: the same rules in Python's re, on the same (encoded) text.
+JSON_PREFIXES = ("\n", '"')
+
+
+def trace_cases(items: list[dict]) -> list[dict]:
+    data = all_rules()
+    out = [{"id": "t-" + c["id"], "text": c["text"], "expected": gencfg.redact(data, c["text"])} for c in items]
+    for c in items:
+        if c["id"].endswith("-again"):
+            continue
+        for n, prefix in enumerate(JSON_PREFIXES):
+            encoded = json.dumps({"v": "x" + prefix + c["text"]})
+            out.append({"id": f"j{n}-{c['id']}", "text": encoded, "expected": gencfg.redact(data, encoded)})
+    return out
+
+
+def otlp_traces(items: list[dict], keys: list[str]) -> dict:
+    spans = []
+    for i, c in enumerate(items, start=1):
+        spans.append({
+            "traceId": f"{i:032x}", "spanId": f"{i:016x}", "name": "case", "kind": 1,
+            "startTimeUnixNano": "1700000000000000000", "endTimeUnixNano": "1700000001000000000",
+            "attributes": [{"key": "case", "value": {"stringValue": c["id"]}},
+                           {"key": "langfuse.observation.input", "value": {"stringValue": c["text"]}}],
+            "status": {"code": 2, "message": c["text"]},
+            "events": [{"name": "exception", "timeUnixNano": "1700000000500000000",
+                        "attributes": [{"key": "exception.message", "value": {"stringValue": c["text"]}}]}],
+        })
+    spans.append({"traceId": f"{len(items) + 1:032x}", "spanId": f"{len(items) + 1:016x}", "name": "keys",
+                  "kind": 1, "startTimeUnixNano": "1700000000000000000", "endTimeUnixNano": "1700000001000000000",
+                  "attributes": [{"key": "case", "value": {"stringValue": "keys"}}]
+                  + [{"key": k, "value": {"stringValue": "value-of-" + k}} for k in keys]})
+    return {"resourceSpans": [{"resource": {"attributes": []}, "scopeSpans": [{"spans": spans}]}]}
+
+
+def read_spans(path: Path) -> dict:
+    got = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            for rs in json.loads(line).get("resourceSpans", []):
+                for ss in rs.get("scopeSpans", []):
+                    for sp in ss.get("spans", []):
+                        attrs = {a["key"]: a["value"].get("stringValue") for a in sp.get("attributes", [])}
+                        events = [{a["key"]: a["value"].get("stringValue") for a in e.get("attributes", [])}
+                                  for e in sp.get("events", [])]
+                        got[attrs.get("case", "?")] = {"attrs": attrs, "status": sp.get("status", {}).get("message"),
+                                                       "event": events[0] if events else {}}
+    return got
 
 
 def cases() -> list[dict]:
@@ -104,6 +159,7 @@ def main() -> int:
     data = all_rules()
     keys = list(data["sensitive_keys"]["must_match"]) + list(data["sensitive_keys"]["must_not_match"])
     items = cases()
+    spans_in = trace_cases(items)
     work = Path(tempfile.mkdtemp(prefix="aos-redaction-"))
     (work / "cfg").mkdir()
     (work / "out").mkdir()
@@ -126,6 +182,10 @@ def main() -> int:
             print("FAIL: the Collector never accepted the records")
             print(docker("logs", NAME, check=False).stderr[-2000:])
             return 1
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/traces",
+                                     data=json.dumps(otlp_traces(spans_in, keys)).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=10).read()
         out_file = work / "out" / "logs.json"
         got: dict[str, dict] = {}
         for _ in range(30):
@@ -136,7 +196,8 @@ def main() -> int:
                             for r in sl.get("logRecords", []):
                                 attrs = {a["key"]: a["value"].get("stringValue") for a in r.get("attributes", [])}
                                 got[attrs.get("case", "?")] = {"body": r["body"].get("stringValue"), "attrs": attrs}
-                if len(got) == len(items) + 1:
+                spans_out = read_spans(work / "out" / "traces.json")
+                if len(got) == len(items) + 1 and len(spans_out) == len(spans_in) + 1:
                     break
             time.sleep(1)
     finally:
@@ -154,6 +215,28 @@ def main() -> int:
             if value != c["expected"]:
                 failures.append(f"{c['id']} {where}: {c['text']!r}\n      SDK:       {c['expected']!r}\n"
                                 f"      Collector: {value!r}")
+    for c in spans_in:
+        sp = spans_out.get(c["id"])
+        if sp is None:
+            failures.append(f"{c['id']}: no span came out")
+            continue
+        for where, value in (("span attribute", sp["attrs"].get("langfuse.observation.input")),
+                             ("status message", sp["status"]), ("event attribute", sp["event"].get("exception.message"))):
+            if value != c["expected"]:
+                failures.append(f"{c['id']} {where}: {c['text']!r}\n      Python:    {c['expected']!r}\n"
+                                f"      Collector: {value!r}")
+        if c["id"].startswith("j") and sp["attrs"].get("langfuse.observation.input") is not None:
+            try:
+                json.loads(sp["attrs"]["langfuse.observation.input"])
+            except ValueError:
+                failures.append(f"{c['id']}: the Collector broke the JSON value")
+    span_keys = spans_out.get("keys", {"attrs": {}})["attrs"]
+    for k in data["sensitive_keys"]["must_match"]:
+        if k in span_keys:
+            failures.append(f"span attribute {k!r} named like a secret wasn't dropped")
+    for k in data["sensitive_keys"]["must_not_match"]:
+        if k not in span_keys:
+            failures.append(f"span attribute {k!r} was dropped but isn't a secret name")
     key_rec = got.get("keys", {"attrs": {}})["attrs"]
     for k in data["sensitive_keys"]["must_match"]:
         if k in key_rec:
@@ -172,8 +255,9 @@ def main() -> int:
             print("Collector log tail:\n" + tail)
         return 1
     extra = " (with otel/redaction.extra.json)" if EXTRA.exists() else ""
-    print(f"OK: the Collector and the SDK agree on all {checked} cases{extra} (body and attribute each), "
-          f"and on {len(keys)} attribute names")
+    print(f"OK: the Collector and the SDK agree on all {checked} log cases{extra} (body and attribute each), "
+          f"on {len(spans_in)} trace cases (span attribute, status message and event each; "
+          f"{sum(c['id'].startswith('j') for c in spans_in)} JSON-encoded), and on {len(keys)} attribute names")
     return 0
 
 

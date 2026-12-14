@@ -31,7 +31,8 @@ LANGFUSE_PROJECT=client-acme                 traces/in
   `otel/projects.yaml`). Existing agents that don't set `LANGFUSE_PROJECT` keep
   working exactly as before.
 - **PII redaction runs once, before routing**, so every project gets
-  redacted data.
+  redacted data: three attributes deleted, and since 1.3.0 the shared rule set
+  (`transform/trace_redaction`) on every string a span carries.
 - **Pieces:**
 
   | File | Role |

@@ -8,6 +8,7 @@ Import:
     from agentic_observability_sdk import trace_attributes                         # 0.4.0
     from agentic_observability_sdk import score_trace, delete_score, score_id_for  # 0.5.0
     from agentic_observability_sdk import setup, instrument_httpx, annotate        # 0.6.0
+    from agentic_observability_sdk import record_io, record_llm_call               # 0.8.0
 
 This is the single swap point over LangFuse v4 + OpenTelemetry. The ``langfuse``
 package is imported in exactly one module (``tracer.py``); a direct ``langfuse``
@@ -23,7 +24,7 @@ See ``AGENT-ONBOARDING.md`` for the full walkthrough.
 
 from importlib import import_module
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 # name -> submodule that defines it
 _EXPORTS = {
@@ -53,6 +54,8 @@ _EXPORTS = {
     "setup": "observability",
     "flush": "observability",
     "annotate": "observability",                 # metadata on the current trace step (imports tracer lazily)
+    "record_io": "observability",                # input/output of the current trace step, SDK 0.8.0
+    "record_llm_call": "observability",          # an LLM call the SDK doesn't wrap (CLI, plain HTTP), SDK 0.8.0
     # HTTP in and out on the trace (no langfuse; instrument_httpx needs httpx)
     "instrument_httpx": "http",
     # Feedback on a trace, through the platform's feedback-api, SDK 0.6.1 (no langfuse)

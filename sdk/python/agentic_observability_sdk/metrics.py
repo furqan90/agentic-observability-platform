@@ -78,7 +78,7 @@ def record_usage(
     model: str,
     input_tokens: int,
     output_tokens: int,
-    cost_usd: float,
+    cost_usd: "float | None",
 ) -> None:
     """Record token consumption and USD cost for a single agent invocation.
 
@@ -88,12 +88,14 @@ def record_usage(
 
     Values roll up in Prometheus and appear in the Grafana agent-ops dashboard.
     LangFuse retains the per-trace authoritative view; this feeds the ops counters.
+    ``cost_usd=None`` (SDK 0.8.0) records the tokens only: an unknown cost is not a zero cost.
     """
     try:
         tokens, cost = _get_counters()
         base = {"agent.name": agent, "gen_ai.request.model": model, PROJECT_ATTR: _project_label()}
         tokens.add(input_tokens, {**base, "token.type": "input"})
         tokens.add(output_tokens, {**base, "token.type": "output"})
-        cost.add(cost_usd, base)
+        if cost_usd is not None:
+            cost.add(cost_usd, base)
     except Exception:
         pass
