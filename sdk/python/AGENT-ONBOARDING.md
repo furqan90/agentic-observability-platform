@@ -114,7 +114,9 @@ python -c "from importlib.metadata import version; from agentic_observability_sd
 The package pulls in its own dependencies (`langfuse`, `opentelemetry-sdk`,
 `opentelemetry-exporter-otlp`, and from 0.4.0 `opentelemetry-instrumentation-logging`)
 — no separate installs needed. Installing the wheel with `--no-deps`? Pin those yourself,
-at the versions the SDK was tested with (opentelemetry 1.40.0, instrumentation 0.61b0).
+at the versions the SDK was tested with (opentelemetry 1.44.0 or later, instrumentation 0.65b0 or later
+with the matching pair). Below 1.44 a forked worker (Celery prefork, `uvicorn --workers`) under-counts tokens
+and cost: every child reports under the parent's `service.instance.id`.
 
 ---
 
